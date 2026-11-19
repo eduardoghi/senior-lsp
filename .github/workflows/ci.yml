@@ -16,6 +16,31 @@ jobs:
       - run: cargo test --locked
       - run: shellcheck plugin/claude-code/server/senior-lsp
 
+  # Mutantes só nas linhas que o PR muda. Um mutante que sobrevive é código que os testes não
+  # conferem, e o relatório completo fica no artefato mutants.out.
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install stable --profile minimal
+      - run: git diff "origin/$BASE.." | tee pr.diff
+        env:
+          BASE: ${{ github.base_ref }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - run: cargo mutants --no-shuffle --in-diff pr.diff -j 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants.out
+          path: mutants.out
+
   vscode:
     runs-on: ubuntu-latest
     defaults:
