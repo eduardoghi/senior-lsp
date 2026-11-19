@@ -9,6 +9,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+lsp-server = "0.10.0"
+serde_json = "1"
+text-size = "1.1.1"
 
 [dependencies.senior-lsp]
 path = ".."
@@ -16,6 +19,20 @@ path = ".."
 [[bin]]
 name = "validacao"
 path = "fuzz_targets/validacao.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "formatacao"
+path = "fuzz_targets/formatacao.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pedidos"
+path = "fuzz_targets/pedidos.rs"
 test = false
 doc = false
 bench = false

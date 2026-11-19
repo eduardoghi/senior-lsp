@@ -289,7 +289,10 @@ name = "senior-lsp-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "lsp-server",
  "senior-lsp",
+ "serde_json",
+ "text-size",
 ]
 
 [[package]]
