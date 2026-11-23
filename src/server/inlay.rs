@@ -140,15 +140,18 @@ pub(crate) fn implicit_names(doc: &super::documents::Document) -> Vec<text_size:
             Some(SyntaxKind::Goto | SyntaxKind::Label) => true,
             _ => false,
         };
-        // As variáveis que cada identificador acrescenta começam com VS ou VE, como `VSCodEmp`, e
-        // o servidor não tem a lista delas. Compara bytes, porque um nome pode começar com letra
-        // acentuada.
-        let identifier_variable = doc.context == crate::builtins::Context::Rule
-            && name.len() > 2
-            && name
-                .as_bytes()
-                .get(..2)
-                .is_some_and(|p| p.eq_ignore_ascii_case(b"VS") || p.eq_ignore_ascii_case(b"VE"));
+        // Com a diretiva de identificador e todos os códigos no catálogo, vale a lista das
+        // variáveis deles. Sem ela, as que cada identificador acrescenta começam com VS ou VE,
+        // como `VSCodEmp`, e o servidor não tem a lista. Compara bytes, porque um nome pode
+        // começar com letra acentuada.
+        let identifiers = &doc.inherited.identifiers;
+        let identifier_variable = identifiers.variable(name).is_some()
+            || (doc.context == crate::builtins::Context::Rule
+                && !identifiers.complete
+                && name.len() > 2
+                && name.as_bytes().get(..2).is_some_and(|p| {
+                    p.eq_ignore_ascii_case(b"VS") || p.eq_ignore_ascii_case(b"VE")
+                }));
         let ident = tree.tokens().kind(tree.token_range(node).start) == SyntaxKind::Ident;
         if member_or_call
             || !ident

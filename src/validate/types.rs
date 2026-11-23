@@ -461,6 +461,21 @@ pub(super) fn table_field<'a>(
     if inherited.dictionaries.is_empty() {
         return None;
     }
+    let (base, field) = table_and_field(tree, scope, node)?;
+    let range = tree.text_range(base);
+    let found = inherited
+        .dictionaries
+        .field(&scope.text[range], &scope.text[tree.text_range(field)])?;
+    Some((found, range))
+}
+
+/// A base e o campo de `NOME.Campo` quando `NOME` é um nome simples que a regra não define nem
+/// herda, que só pode ser tabela do dicionário (exposta pelo identificador na regra comum).
+pub(super) fn table_and_field(
+    tree: &Tree,
+    scope: &Scope,
+    node: NodeId,
+) -> Option<(NodeId, NodeId)> {
     let mut children = tree.children(node);
     let (base, field) = (children.next()?, children.next()?);
     if tree.kind(base) != NameRef || tree.kind(field) != NameRef {
@@ -470,14 +485,10 @@ pub(super) fn table_field<'a>(
     if scope.symbols.reference_at(range).is_some() {
         return None;
     }
-    let table = &scope.text[range];
-    if inherited.variable(table).is_some() {
+    if scope.inherited.variable(&scope.text[range]).is_some() {
         return None;
     }
-    let found = inherited
-        .dictionaries
-        .field(table, &scope.text[tree.text_range(field)])?;
-    Some((found, range))
+    Some((base, field))
 }
 
 /// Tipo de um nome, quando todas as definições que ele alcança concordam.
@@ -494,14 +505,27 @@ fn name_type(tree: &Tree, scope: &Scope, node: NodeId) -> Ty {
             Some(DefKind::Variable(Some(VarType::Alfa))) => Ty::Alfa,
             Some(DefKind::Variable(Some(_))) => Ty::Num,
             Some(_) => Ty::Unknown,
-            None => match builtins::system_variable(&scope.text[range], scope.context) {
-                Some(VarType::Alfa) => Ty::Alfa,
-                Some(_) => Ty::Num,
-                // Na regra de identificador o ERP acrescenta variáveis próprias de cada
-                // identificador, que o servidor não conhece.
-                None if scope.context == Context::Rule => Ty::Unknown,
-                None => Ty::Num,
-            },
+            None => {
+                let name = &scope.text[range];
+                let identifiers = &scope.inherited.identifiers;
+                // A variável que o identificador passa ora alfa, ora número, fica sem tipo.
+                let ty = match identifiers.variable(name) {
+                    Some(variable) => match variable.ty {
+                        Some(ty) => Some(ty),
+                        None => return Ty::Unknown,
+                    },
+                    None => builtins::system_variable(name, scope.context),
+                };
+                match ty {
+                    Some(VarType::Alfa) => Ty::Alfa,
+                    Some(_) => Ty::Num,
+                    // Na regra de identificador o ERP acrescenta variáveis próprias de cada
+                    // identificador. Sem a diretiva que diz quais, ou com um identificador fora do
+                    // catálogo, o servidor não as conhece.
+                    None if scope.context == Context::Rule && !identifiers.complete => Ty::Unknown,
+                    None => Ty::Num,
+                }
+            }
         };
     };
     let mut ty = Ty::Unknown;

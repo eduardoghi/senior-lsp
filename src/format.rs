@@ -206,6 +206,16 @@ impl Plan {
                         }
                     }
                 }
+            } else if ws_len > 0 && wanted && !skipped.contains(&line_index) {
+                // A linha só com espaço perde o espaço, a não ser que ele seja o meio de um texto
+                // ou comentário que vem da linha de cima.
+                let i = tokens.ending_at_or_before(line_start);
+                if i < tokens.len() && tokens.kind(i) == SyntaxKind::Whitespace {
+                    edits.push(Edit {
+                        range: TextRange::new(line_start, TextSize::new(first as u32)),
+                        new_text: String::new(),
+                    });
+                }
             }
         }
         edits
@@ -590,15 +600,7 @@ fn touches(only: Option<TextRange>, range: TextRange) -> bool {
 
 /// Índice do token que começa em `at`, quando há um.
 fn tokens_at(tokens: &crate::Tokens, at: TextSize) -> Option<usize> {
-    let (mut lo, mut hi) = (0, tokens.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if tokens.range(mid).start() < at {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
+    let lo = tokens.starting_before(at);
     (lo < tokens.len() && tokens.range(lo).start() == at).then_some(lo)
 }
 
@@ -608,11 +610,11 @@ fn format_off_lines(text: &str, tree: &Tree) -> rustc_hash::FxHashSet<usize> {
     format_off_lines_until(text, tree, TextSize::of(text))
 }
 
-/// Como o [`format_off_lines`], só com as linhas até `until`.
 /// Diretivas que desligam e religam a formatação de um trecho, sozinhas no comentário.
 pub(crate) const FORMAT_OFF: &str = "senior-lsp-format-off";
 pub(crate) const FORMAT_ON: &str = "senior-lsp-format-on";
 
+/// Como o [`format_off_lines`], só com as linhas até `until`.
 fn format_off_lines_until(
     text: &str,
     tree: &Tree,
@@ -1382,6 +1384,40 @@ mod tests {
             typed("se (n = 1)\nmeuinicio = 1;\n"),
             "se (n = 1)\nmeuinicio = 1;\n"
         );
+    }
+
+    #[test]
+    fn linha_so_com_espaco_perde_o_espaco() {
+        for (text, expected) in [
+            (
+                "se (a = 1) {\n  x = 1;\n  \n  y = 2;\n}\n",
+                "se (a = 1) {\n  x = 1;\n\n  y = 2;\n}\n",
+            ),
+            // O `\r` do CRLF fica, e a tabulação também sai.
+            (
+                "se (a = 1) {\r\n  x = 1;\r\n    \r\n}\r\n",
+                "se (a = 1) {\r\n  x = 1;\r\n\r\n}\r\n",
+            ),
+            ("x = 1;\n\t\nY = 2;\n", "x = 1;\n\nY = 2;\n"),
+            ("x = 1;\n  ", "x = 1;\n"),
+            // Dentro de um comentário de várias linhas e no trecho desligado, o espaço é conteúdo.
+            ("/* a\n   \n b */\nx = 1;\n", "/* a\n   \n b */\nx = 1;\n"),
+            (
+                "@ senior-lsp-format-off @\n   \n@ senior-lsp-format-on @\nx = 1;\n",
+                "@ senior-lsp-format-off @\n   \n@ senior-lsp-format-on @\nx = 1;\n",
+            ),
+        ] {
+            assert_eq!(format_all(text), expected, "{text:?}");
+        }
+        // Fora do trecho pedido, a linha fica como está.
+        let spaces = Indent {
+            tab_size: 2,
+            spaces: true,
+        };
+        let text = "x = 1;\n  \ny = 2;\n  \n";
+        let tree = crate::parse(text).unwrap();
+        let only = Some(TextRange::new(TextSize::new(0), TextSize::new(3)));
+        assert_eq!(super::format(text, &tree, spaces, only), Some(Vec::new()));
     }
 
     fn format_all(text: &str) -> String {

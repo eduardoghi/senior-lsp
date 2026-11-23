@@ -224,6 +224,17 @@ impl FieldType {
         kind.var_type()
     }
 
+    /// Tipo da variável que o ERP cria para o campo quando define uma variável por campo da
+    /// tabela. Ao contrário do campo lido na regra, o alfa de um caractere é alfa, porque o ERP
+    /// cria a variável como texto.
+    pub fn variable_type(&self) -> Option<VarType> {
+        let kind = match self.kind {
+            FieldKind::Enumeration => self.base?,
+            kind => kind,
+        };
+        kind.var_type()
+    }
+
     /// Lê um texto da lista de tipos, como `2,15,2,` ou `9,0,0,LSitEmp`.
     fn parse(text: &str) -> FieldType {
         let mut parts = text.split(',');

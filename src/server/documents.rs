@@ -5,8 +5,9 @@
 //! e fica guardada para os pedidos do editor, como ir para a definição. As regras vizinhas, como as
 //! de cima num formulário SGI e as outras de um modelo de relatório, são lidas do disco.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use lsp_types::Uri;
@@ -51,6 +52,22 @@ impl Document {
         context: Context,
         inherited: Arc<Inherited>,
     ) -> Document {
+        // Os identificadores da diretiva entram na herança, que é o que a validação e os pedidos
+        // do editor consultam. A leitura das diretivas fica guardada para os diagnósticos.
+        let scan = OnceCell::new();
+        let inherited = if directives::mentions_identifier(&text) {
+            let found = scan.get_or_init(|| directives::scan(&text, &tree));
+            if found.identifiers.is_empty() {
+                inherited
+            } else {
+                let codes = found.identifiers.iter().map(|c| c.name.as_str());
+                let identifiers =
+                    crate::builtins::IdentifierScope::in_catalog(inherited.catalog(), codes);
+                Arc::new(inherited.with_identifiers(identifiers))
+            }
+        } else {
+            inherited
+        };
         Document {
             text,
             version,
@@ -60,7 +77,7 @@ impl Document {
             context,
             inherited,
             checks: OnceCell::new(),
-            scan: OnceCell::new(),
+            scan,
             code_lines: OnceCell::new(),
             implicit: OnceCell::new(),
             sql_variables: OnceCell::new(),
@@ -178,9 +195,67 @@ impl ReportDocument {
 pub(crate) struct Documents {
     open: HashMap<Uri, Document>,
     reports: HashMap<Uri, ReportDocument>,
+    /// Os `senior-lsp.json` do servidor, para o catálogo de identificadores da versão do ERP de
+    /// cada arquivo. Sem eles vale a versão mais nova.
+    configs: Option<Rc<RefCell<super::config::Configs>>>,
+    /// O catálogo de todos os arquivos, na análise da pasta, que já recebe a versão resolvida.
+    catalog: Option<&'static crate::builtins::Catalog>,
 }
 
 impl Documents {
+    pub(crate) fn with_configs(configs: Rc<RefCell<super::config::Configs>>) -> Documents {
+        Documents {
+            configs: Some(configs),
+            ..Documents::default()
+        }
+    }
+
+    /// Documentos com o catálogo da versão do ERP já resolvida, para a análise da pasta.
+    pub(crate) fn for_erp_version(version: Option<&str>) -> Documents {
+        Documents {
+            catalog: Some(crate::builtins::catalog(version)),
+            ..Documents::default()
+        }
+    }
+
+    /// A herança com o catálogo de identificadores da versão do ERP que vale para o arquivo.
+    fn with_erp_version(&self, uri: &Uri, inherited: Arc<Inherited>) -> Arc<Inherited> {
+        let catalog = self.catalog.unwrap_or_else(|| {
+            let version = self.configs.as_ref().and_then(|configs| {
+                let path = crate::form::path_from_uri(uri.as_str())?;
+                configs.borrow_mut().erp_version(&path)
+            });
+            crate::builtins::catalog(version.as_deref())
+        });
+        if std::ptr::eq(catalog, inherited.catalog()) {
+            inherited
+        } else {
+            Arc::new(inherited.with_catalog(catalog))
+        }
+    }
+
+    /// Remonta os documentos abertos com o mesmo texto, para valer outra versão do ERP depois que
+    /// um `senior-lsp.json` mudou.
+    pub(crate) fn rebuild(&mut self) -> Result<(), TextTooLarge> {
+        let rules: Vec<_> = self
+            .open
+            .iter()
+            .map(|(uri, d)| (uri.clone(), d.text.clone(), d.version, d.context))
+            .collect();
+        for (uri, text, version, context) in rules {
+            self.set(uri, text, version, context)?;
+        }
+        let reports: Vec<_> = self
+            .reports
+            .iter()
+            .map(|(uri, r)| (uri.clone(), r.json.to_string(), r.version))
+            .collect();
+        for (uri, json, version) in reports {
+            self.set_report(uri, json, version)?;
+        }
+        Ok(())
+    }
+
     /// Guarda uma regra em texto. O contexto vem do servidor, porque num arquivo fora da
     /// exportação ele é o que o editor escolheu.
     pub(crate) fn set(
@@ -215,6 +290,7 @@ impl Documents {
         context: Context,
         inherited: Arc<Inherited>,
     ) -> Result<(), TextTooLarge> {
+        let inherited = self.with_erp_version(&uri, inherited);
         let tree = crate::parse(&text)?;
         let symbols = Symbols::build(&tree, &text);
         let index = LineIndex::new(&text);
@@ -248,6 +324,7 @@ impl Documents {
         inherited: Arc<Inherited>,
     ) -> Result<(), TextTooLarge> {
         let path = crate::form::path_from_uri(uri.as_str()).unwrap_or_default();
+        let inherited = self.with_erp_version(&uri, inherited);
         let json: Arc<str> = json.into();
         let mut rules = Vec::new();
         for (rule_path, embedded) in &model.rules {

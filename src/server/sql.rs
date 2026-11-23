@@ -393,15 +393,7 @@ impl Context<'_> {
     /// e os apelidos delas. Enquanto o comando não cita nenhuma, saem as tabelas.
     pub(super) fn sql_completion(&self, offset: TextSize) -> Option<Vec<CompletionItem>> {
         let tokens = self.doc.tree.tokens();
-        let (mut i, mut end) = (0, tokens.len());
-        while i < end {
-            let mid = (i + end) / 2;
-            if tokens.range(mid).end() < offset {
-                i = mid + 1;
-            } else {
-                end = mid;
-            }
-        }
+        let i = tokens.ending_before(offset);
         if i >= tokens.len() || tokens.kind(i) != SyntaxKind::String {
             return None;
         }
@@ -618,15 +610,7 @@ impl Context<'_> {
 
     fn spot_at(&self, offset: TextSize) -> Option<(TextRange, Vec<u8>, Spot)> {
         let tokens = self.doc.tree.tokens();
-        let (mut lo, mut hi) = (0, tokens.len());
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if tokens.range(mid).end() < offset {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
+        let lo = tokens.ending_before(offset);
         if lo >= tokens.len() || tokens.kind(lo) != SyntaxKind::String {
             return None;
         }
@@ -724,15 +708,7 @@ pub(super) fn field_occurrences(text: &str, table: &str, field: &str) -> Vec<Tex
 /// e as de fora dele. Vazio fora de um literal de texto.
 pub(super) fn cited_tables(text: &str, tree: &crate::Tree, offset: TextSize) -> Vec<String> {
     let tokens = tree.tokens();
-    let (mut i, mut end) = (0, tokens.len());
-    while i < end {
-        let mid = (i + end) / 2;
-        if tokens.range(mid).end() <= offset {
-            i = mid + 1;
-        } else {
-            end = mid;
-        }
-    }
+    let i = tokens.ending_at_or_before(offset);
     if i >= tokens.len() || tokens.kind(i) != SyntaxKind::String {
         return Vec::new();
     }

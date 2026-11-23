@@ -56,6 +56,11 @@
             "items": {
                 "type": "string"
             }
+        },
+        "erpVersion": {
+            "type": "string",
+            "description": "Versão do ERP, como 5.10.4.139. Escolhe o catálogo de identificadores de regra da versão ou, sem ele, o da versão anterior mais próxima. Sem a chave, vale a versão mais nova.",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$"
         }
     },
     "additionalProperties": false,
@@ -280,6 +285,12 @@
                     "$ref": "#/definitions/nivel"
                 },
                 "SEN112": {
+                    "$ref": "#/definitions/nivel"
+                },
+                "SEN113": {
+                    "$ref": "#/definitions/nivel"
+                },
+                "SEN114": {
                     "$ref": "#/definitions/nivel"
                 }
             },

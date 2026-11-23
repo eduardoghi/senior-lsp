@@ -2306,6 +2306,7 @@ fn parameters(
     for (name, param) in &analysis.params {
         let known = first_uses.before(name, range.start())
             || scope.inherited.variable(name).is_some()
+            || scope.inherited.identifiers.variable(name).is_some()
             || crate::builtins::system_variable(name, scope.context).is_some();
         if !known {
             checks.push(Check {

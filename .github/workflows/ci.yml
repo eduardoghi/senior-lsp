@@ -46,7 +46,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants
-      - run: cargo mutants --no-shuffle --in-diff changes.diff -j 2
+      # O código 3 é mutante que estourou o tempo, como um laço sem fim. O teste não passou, então
+      # o mutante foi pego. Os equivalentes ficam no .cargo/mutants.toml.
+      - run: cargo mutants --no-shuffle --in-diff changes.diff -j 2 || [ $? -eq 3 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:

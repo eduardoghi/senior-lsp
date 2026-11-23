@@ -109,9 +109,19 @@ impl Context<'_> {
             }
             Some(_) => {}
             None => {
-                if let Some(table) = self.doc.inherited.dictionaries.table(base) {
-                    for f in &table.fields {
-                        items.push(field(&f.name, f.ty.var_type(), &f.description));
+                let exposed = self.doc.inherited.identifiers.table(base);
+                match self.doc.inherited.dictionaries.table(base) {
+                    Some(table) => {
+                        for f in &table.fields {
+                            let detail = exposed_field_detail(exposed, &f.name, &f.description);
+                            items.push(field(&f.name, f.ty.var_type(), &detail));
+                        }
+                    }
+                    // Sem o dicionário, ficam os campos que o identificador lê de volta.
+                    None => {
+                        for name in exposed.map(|t| t.returns.as_slice()).unwrap_or_default() {
+                            items.push(field(name, None, "lido de volta pelo ERP"));
+                        }
                     }
                 }
             }
@@ -147,6 +157,21 @@ impl Context<'_> {
 
 /// Último nome antes do ponto no fim de `head`, sem o índice (`ws.tb[i].` dá `tb`), e o texto
 /// antes dele, que termina em ponto quando há outro nível.
+/// Detalhe do campo do dicionário, que diz se o ERP lê o campo de volta quando a tabela é exposta
+/// pelo identificador da diretiva.
+fn exposed_field_detail(
+    exposed: Option<&crate::builtins::IdentifierTable>,
+    name: &str,
+    description: &str,
+) -> String {
+    match exposed {
+        Some(t) if t.returns_field(name) => format!("lido de volta pelo ERP. {description}")
+            .trim_end()
+            .to_owned(),
+        _ => description.to_owned(),
+    }
+}
+
 fn last_name(head: &str) -> Option<(&str, &str)> {
     let head = head.trim_end().strip_suffix('.')?.trim_end();
     let head = match head.strip_suffix(']') {
@@ -305,7 +330,31 @@ fn table_fields(tree: &Tree, text: &str, table: NodeId) -> Vec<(String, Option<V
 
 #[cfg(test)]
 mod tests {
-    use super::last_name;
+    use super::{exposed_field_detail, last_name};
+
+    #[test]
+    fn detalhe_do_campo_de_tabela_exposta() {
+        let tabela = crate::builtins::IdentifierTable {
+            name: "E140IPV",
+            returns: vec!["PESLIQ"],
+        };
+        assert_eq!(
+            exposed_field_detail(Some(&tabela), "PesLiq", "Peso líquido"),
+            "lido de volta pelo ERP. Peso líquido"
+        );
+        assert_eq!(
+            exposed_field_detail(Some(&tabela), "PesLiq", ""),
+            "lido de volta pelo ERP."
+        );
+        assert_eq!(
+            exposed_field_detail(Some(&tabela), "VlrLiq", "Valor"),
+            "Valor"
+        );
+        assert_eq!(
+            exposed_field_detail(None, "PesLiq", "Peso líquido"),
+            "Peso líquido"
+        );
+    }
 
     #[test]
     fn ultimo_nome_antes_do_ponto() {

@@ -6,6 +6,7 @@ O servidor oferece:
   mensagem do ERP
 - avisos de código que compila mas faz outra coisa do que parece
 - [diretivas em comentário](diagnosticos.md#esconder-diagnósticos) e um arquivo `senior-lsp.json` que escondem diagnósticos por código ou mudam o nível deles, com a correção rápida "Ignorar SENxxx nesta linha"
+- a diretiva `senior-lsp-identificador`, que diz em quais [identificadores de regra](regras.md#identificador-da-regra) a regra roda, com o completar dos códigos, as tabelas que eles expõem à regra, conferidas como `TABELA.Campo`, e as variáveis que eles criam por campo de tabela, montadas pelo dicionário de dados
 - ir para a definição e achar as referências de variáveis, funções, parâmetros e rótulos
 - achar onde um campo do dicionário de dados é usado em todas as regras da pasta aberta, a partir
   do `TABELA.Campo` no código ou do campo dentro de um SQL. Vale o campo com a tabela na frente e,
@@ -117,7 +118,9 @@ O servidor oferece:
   argumento com o mesmo nome do parâmetro
 - `: numero` depois do primeiro uso de um nome sem `definir`, que o compilador cria como número.
   Ficam de fora as palavras do ERP, como `Retorna` no `Mensagem` e o tipo no `AdicionarCampo`, os
-  campos de outras regras da tela e as tabelas do dicionário. A opção `dica_tipo` desligada (no VS
+  campos de outras regras da tela, as tabelas do dicionário e as variáveis do identificador da regra.
+  Sem a [diretiva do identificador](regras.md#identificador-da-regra), os nomes que começam com `VS`
+  ou `VE` também ficam de fora na regra comum. A opção `dica_tipo` desligada (no VS
   Code, `seniorLsp.dicaTipo`) tira só essa dica
 - seleção expandida, que aumenta a seleção do nome para a expressão, o comando, o bloco e a função
 - recolher cada `funcao`, os blocos, os comentários `/* */` e a sequência de `definir` do começo
@@ -165,7 +168,7 @@ O "Formatar documento" e o "Formatar seleção" acertam o recuo do começo das l
 entre os tokens de cada linha. A formatação ao digitar acerta só o recuo. O tamanho do nível e a
 escolha entre espaço e tabulação vêm do editor, no pedido de formatação (no VS Code, o "Tab Size" e
 o "Insert Spaces" do arquivo). O formatador não junta nem quebra linhas e não muda a chave de
-lugar.
+lugar. A linha só com espaço fica vazia, menos no meio de um comentário `/* */` de várias linhas.
 
 - O conteúdo de um bloco, com chaves ou com `inicio` e `fim`, entra um nível. A chave ou o `inicio`
   sozinho na linha fica na coluna do comando, como o fechamento.

@@ -1,0 +1,8 @@
+# Mutantes equivalentes, que nenhum teste consegue pegar, com o motivo de cada um. O padrão inclui
+# a linha quando o mesmo operador aparece em outras linhas da função, onde o mutante é pego. Se a
+# linha mudar, o mutante volta a aparecer no CI e o padrão precisa ser atualizado.
+exclude_re = [
+    # O nome que a extração gera (NovaFuncao, nNovaVariavel, aNovaVariavel) não é variável de
+    # nenhum identificador do catálogo, então tirar essa conferência não muda o nome escolhido.
+    "^src/server/extract\\.rs:356:\\d+: replace \\|\\| with && in Context<'_>::new_name$",
+]

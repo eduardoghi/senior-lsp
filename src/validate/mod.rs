@@ -212,6 +212,11 @@ pub enum CheckKind {
     LabelsSameStart,
     /// Tamanho de tabela acima de 65535.
     TableSizeOverflow,
+    /// `TABELA.Campo` de uma tabela que os identificadores da diretiva não expõem.
+    TableNotExposed,
+    /// Gravação em campo de tabela exposta que o ERP não lê de volta, ou campo que a tabela não
+    /// tem.
+    FieldNotExposed,
 }
 
 impl CheckKind {
@@ -405,6 +410,7 @@ pub fn validate(
                 if let (Some(uses), Some((cursor, field))) = (&mut column_uses, read) {
                     uses.read(cursor, field);
                 }
+                exposed_table(tree, &scope, node, &mut checks);
                 if let Some((found, _)) = types::table_field(tree, &scope, node)
                     && found.only_in_test
                 {
@@ -452,7 +458,7 @@ pub fn validate(
         symbols
             .references
             .iter()
-            .filter(|r| r.foreign)
+            .filter(|r| r.unset)
             .map(|r| Check {
                 kind: CheckKind::ForeignParameter,
                 range: r.range,
@@ -462,6 +468,79 @@ pub fn validate(
     );
     checks.sort_by_key(|c| c.range.start());
     checks
+}
+
+/// Confere `TABELA.Campo` contra as tabelas que os identificadores da diretiva expõem. Só vale
+/// com todos os identificadores no catálogo, porque um código desconhecido pode expor qualquer
+/// tabela. Sem o dicionário, o nome conta como tabela pelo formato `E999XXX`.
+fn exposed_table(tree: &Tree, scope: &types::Scope, node: NodeId, checks: &mut Vec<Check>) {
+    let identifiers = &scope.inherited.identifiers;
+    if identifiers.is_empty() || !identifiers.complete {
+        return;
+    }
+    let Some((base, field)) = types::table_and_field(tree, scope, node) else {
+        return;
+    };
+    let dictionaries = &scope.inherited.dictionaries;
+    let table = &scope.text[tree.text_range(base)];
+    let field_name = &scope.text[tree.text_range(field)];
+    let looks_like_table = |name: &str| {
+        let b = name.as_bytes();
+        b.len() == 7
+            && b[0].eq_ignore_ascii_case(&b'E')
+            && b[1..4].iter().all(u8::is_ascii_digit)
+            && b[4..].iter().all(u8::is_ascii_alphabetic)
+    };
+    let codes = identifiers
+        .identifiers
+        .iter()
+        .map(|i| i.code)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let Some(exposed) = identifiers.table(table) else {
+        let is_table = if dictionaries.is_empty() {
+            looks_like_table(table)
+        } else {
+            dictionaries.has_table(table)
+        };
+        if is_table {
+            let others = identifiers
+                .tables()
+                .iter()
+                .map(|t| t.name)
+                .collect::<Vec<_>>()
+                .join(", ");
+            checks.push(Check {
+                kind: CheckKind::TableNotExposed,
+                range: tree.text_range(base),
+                name: None,
+                label: Some(format!("{codes}|{others}")),
+            });
+        }
+        return;
+    };
+    // A regra lê qualquer campo, e o ERP só copia de volta os que o catálogo lista.
+    let written = tree
+        .parent(node)
+        .is_some_and(|p| tree.kind(p) == Assign && tree.children(p).next() == Some(node));
+    let label =
+        if dictionaries.table(table).is_some() && dictionaries.field(table, field_name).is_none() {
+            format!("falta|{codes}|{}", exposed.name)
+        } else if written && !exposed.returns_field(field_name) {
+            format!(
+                "volta|{codes}|{}|{}",
+                exposed.name,
+                exposed.returns.join(", ")
+            )
+        } else {
+            return;
+        };
+    checks.push(Check {
+        kind: CheckKind::FieldNotExposed,
+        range: tree.text_range(field),
+        name: None,
+        label: Some(label),
+    });
 }
 
 /// Para cada definição, se algum nome do arquivo a alcança.
@@ -1870,5 +1949,168 @@ mod tests {
         let text = "definir funcao f(numero p);\ndefinir funcao g();\n\
                     funcao f(numero p); { }\nfuncao g(); { r = p; }";
         assert_eq!(checks(text), [(ForeignParameter, "p")]);
+    }
+
+    /// Só o SEN063, para os exemplos não dependerem das outras checagens.
+    fn foreign(text: &str) -> Vec<(CheckKind, &str)> {
+        checks(text)
+            .into_iter()
+            .filter(|(k, _)| *k == ForeignParameter)
+            .collect()
+    }
+
+    /// Onde começa cada SEN063, para separar usos do mesmo nome.
+    fn foreign_at(text: &str) -> Vec<usize> {
+        let tree = crate::parse(text).unwrap();
+        validate(
+            &tree,
+            &Symbols::build(&tree, text),
+            text,
+            Context::Rule,
+            &Inherited::default(),
+        )
+        .into_iter()
+        .filter(|c| c.kind == ForeignParameter)
+        .map(|c| usize::from(c.range.start()))
+        .collect()
+    }
+
+    #[test]
+    fn parametro_de_outra_funcao_gravado_antes_de_ler() {
+        // No ERP, `p = 5;` seguido de `IntParaAlfa(p, a)` deu 5.
+        let text = "definir alfa a;\ndefinir funcao f(numero p);\n\
+                    p = 5; IntParaAlfa(p, a);\nfuncao f(numero p); { }";
+        assert!(foreign(text).is_empty());
+        // A declaração tem os parâmetros e a implementação não, e quem chama grava antes de
+        // passar. No ERP a função mostrou o valor gravado.
+        let text = "definir funcao m(numero pTip);\ndefinir funcao l();\n\
+                    funcao m(); { r = pTip; }\nfuncao l(); { pTip = 7; m(pTip); }";
+        assert!(foreign(text).is_empty());
+    }
+
+    #[test]
+    fn parametro_de_outra_funcao_lido_antes_de_gravar() {
+        // O código principal vem antes da `funcao f`, que vai até o fim do arquivo.
+        let regra =
+            |code: &str| format!("definir funcao f(numero p);\n{code}\nfuncao f(numero p); {{ }}");
+        // Só a leitura que vem antes da gravação.
+        let text = regra("r = p; p = 1; s = p;");
+        assert_eq!(foreign_at(&text), [text.find("r = p").unwrap() + 4]);
+        // O valor do comando que grava é lido antes da gravação.
+        let text = regra("p = p + 1;");
+        assert_eq!(foreign_at(&text), [text.find("p +").unwrap()]);
+        // O `++` lê antes de gravar, mas depois de uma gravação vale o valor gravado, mesmo
+        // colado no `;` dela.
+        assert_eq!(foreign(&regra("p++;")), [(ForeignParameter, "p")]);
+        assert!(foreign(&regra("p = 1;p++;")).is_empty());
+        // A gravação em outra função não vale aqui.
+        let text = "definir funcao f(numero p);\ndefinir funcao g();\ndefinir funcao h();\n\
+                    funcao g(); { p = 1; }\nfuncao h(); { r = p; }\nfuncao f(numero p); { }";
+        assert_eq!(foreign_at(text), [text.find("r = p").unwrap() + 4]);
+    }
+
+    /// SEN113 e SEN114 da regra com a diretiva de `codes`, com o dicionário de exemplo quando
+    /// `dicionario`.
+    fn exposicao<'a>(text: &'a str, codes: &[&str], dicionario: bool) -> Vec<(CheckKind, &'a str)> {
+        use crate::tbs::{Dictionary, Field, Table};
+        let tree = crate::parse(text).unwrap();
+        let mut inherited = Inherited::default()
+            .with_identifiers(crate::builtins::IdentifierScope::new(codes.iter().copied()));
+        if dicionario {
+            let table = |name: &str, fields: &[&str]| Table {
+                name: name.to_owned(),
+                fields: fields
+                    .iter()
+                    .map(|f| Field {
+                        name: (*f).to_owned(),
+                        ..Field::default()
+                    })
+                    .collect(),
+                ..Table::default()
+            };
+            inherited.dictionaries = crate::dictionary::Dictionaries {
+                production: Some(std::sync::Arc::new(Dictionary {
+                    tables: vec![
+                        table("E140IPV", &["PesLiq", "PesBru", "VlrLiq"]),
+                        table("E115CES", &["CodEmp"]),
+                        table("E140NFV", &["VlrLiq"]),
+                    ],
+                    ..Dictionary::default()
+                })),
+                test: None,
+            };
+        }
+        validate(
+            &tree,
+            &Symbols::build(&tree, text),
+            text,
+            Context::Rule,
+            &inherited,
+        )
+        .into_iter()
+        .filter(|c| matches!(c.kind, TableNotExposed | FieldNotExposed))
+        .map(|c| (c.kind, &text[c.range]))
+        .collect()
+    }
+
+    #[test]
+    fn tabela_exposta_pelo_identificador() {
+        // O VEN-140ALPES01 expõe a E140IPV, de que o ERP lê de volta só PESLIQ e PESBRU, e a
+        // E115CES, de que não lê nenhum campo de volta.
+        let pesos = ["VEN-140ALPES01"];
+        for dicionario in [false, true] {
+            // A regra lê qualquer campo da tabela exposta.
+            assert!(
+                exposicao(
+                    "n = E140IPV.VlrLiq; n = E115CES.CodEmp;",
+                    &pesos,
+                    dicionario
+                )
+                .is_empty()
+            );
+            assert!(
+                exposicao(
+                    "E140IPV.PesLiq = 0; e140ipv.pesbru = 0;",
+                    &pesos,
+                    dicionario
+                )
+                .is_empty()
+            );
+            // A gravação em campo que o ERP não lê de volta se perde, inclusive o `++`.
+            assert_eq!(
+                exposicao("E140IPV.VlrLiq = 1; E115CES.CodEmp++;", &pesos, dicionario),
+                [(FieldNotExposed, "VlrLiq"), (FieldNotExposed, "CodEmp")]
+            );
+            assert_eq!(
+                exposicao("n = E140NFV.VlrLiq;", &pesos, dicionario),
+                [(TableNotExposed, "E140NFV")]
+            );
+        }
+        // Sem o dicionário, só o formato diz o que é tabela. Com ele, o campo que a tabela não
+        // tem é avisado, e só a tabela dele conta.
+        assert!(
+            exposicao(
+                "n = E115CES.Outro; n = cur.Campo; n = ABCDEFG.Campo;",
+                &pesos,
+                false
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            exposicao("n = E115CES.Outro; n = E999XXX.Campo;", &pesos, true),
+            [(FieldNotExposed, "Outro")]
+        );
+        // O cursor de mesmo nome que a tabela vem da regra, e não do identificador.
+        assert!(exposicao("definir cursor E140NFV;\nn = E140NFV.VlrLiq;", &pesos, true).is_empty());
+        // Sem a diretiva, ou com um código fora do catálogo, nada se confere.
+        assert!(exposicao("n = E140NFV.VlrLiq;", &[], true).is_empty());
+        assert!(
+            exposicao(
+                "n = E140NFV.VlrLiq;",
+                &["VEN-140ALPES01", "VEN-999NOVO001"],
+                true
+            )
+            .is_empty()
+        );
     }
 }

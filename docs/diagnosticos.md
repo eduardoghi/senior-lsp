@@ -40,7 +40,7 @@ Cada diagnóstico tem um código fixo. O SEN061 e o SEN063 trazem também o outr
 | SEN060 | aviso | `e` ou `ou` seguido de `-`, que não grava o valor da atribuição |
 | SEN061 | aviso | comando depois do bloco de uma função, que ainda faz parte dela |
 | SEN062 | aviso | `funcao` com um bloco de outra função ainda aberto |
-| SEN063 | aviso | parâmetro usado fora da sua função, que lê lixo |
+| SEN063 | aviso | parâmetro de outra função lido antes de ser gravado no mesmo trecho, que lê lixo |
 | SEN064 | aviso | apóstrofo com letra minúscula, que o compilador lê em maiúscula |
 | SEN065 | aviso | campo de tabela que só existe no dicionário de teste |
 | SEN066 | aviso | SQL nativo sem `SQL_UsarAbrangencia(x, 0)`, que para na execução |
@@ -78,7 +78,7 @@ Cada diagnóstico tem um código fixo. O SEN061 e o SEN063 trazem também o outr
 | SEN098 | erro | `funcao` sem um `Definir Funcao` do mesmo nome antes dela |
 | SEN099 | erro | chamada a uma função com 32 caracteres ou mais no nome |
 | SEN100 | erro | concatenação de alfa num argumento de função |
-| SEN101 | erro | `Definir` do mesmo nome com outro tipo |
+| SEN101 | erro | `Definir` do mesmo nome com outro tipo, ou com outro tipo que a variável do identificador da regra |
 | SEN102 | aviso | chamada a uma função declarada que nenhuma `funcao` implementa, que para na execução |
 | SEN103 | aviso | chamada a uma função com exatamente 31 caracteres no nome, que o ERP não resolve |
 | SEN104 | aviso | texto literal num parâmetro alfa de função da regra, que para na execução |
@@ -90,6 +90,8 @@ Cada diagnóstico tem um código fixo. O SEN061 e o SEN063 trazem também o outr
 | SEN110 | dica | rótulo repetido, de que o `VaPara` vai para o último |
 | SEN111 | dica | dois rótulos com os mesmos 30 primeiros caracteres, que o ERP trata como um só |
 | SEN112 | dica | tamanho de tabela acima de 65535, que o ERP guarda em 16 bits |
+| SEN113 | aviso | `TABELA.Campo` de uma tabela que os identificadores da diretiva `senior-lsp-identificador` não expõem |
+| SEN114 | aviso | gravação num campo de tabela exposta pelo identificador que o ERP não lê de volta, ou campo que a tabela não tem no dicionário de dados |
 
 O SEN068 e o SEN070 saem como dica, que o editor mostra esmaecendo o nome. Um nome citado dentro de um texto
 conta como usado, porque o SQL lê a variável como `:nome` e algumas regras passam o nome da
@@ -165,7 +167,7 @@ Mensagem(Retorna, aMsg);
 
 Uma diretiva que não serve para nada vira aviso no próprio comentário.
 
-- SEN072 quando a diretiva não tem código, tem um código que não existe ou que não se pode esconder (erro de sintaxe, SEN072 e SEN073), tem um nome desconhecido (`senior-lsp-` seguido de outra palavra), quando um `enable` não tem o `disable` do código antes ou quando `senior-lsp-format-off` e `senior-lsp-format-on` vêm com mais alguma palavra no comentário, o que faz a formatação ignorá-las.
+- SEN072 quando a diretiva não tem código, tem um código que não existe ou que não se pode esconder (erro de sintaxe, SEN072 e SEN073), tem um nome desconhecido (`senior-lsp-` seguido de outra palavra), quando um `enable` não tem o `disable` do código antes, quando um código da `senior-lsp-identificador` não tem o formato de código de identificador ou quando `senior-lsp-format-off` e `senior-lsp-format-on` vêm com mais alguma palavra no comentário, o que faz a formatação ignorá-las.
 - SEN073 quando a diretiva não escondeu nenhum diagnóstico do código citado, como o `@ts-expect-error` do TypeScript e o `#[expect]` do Rust. Numa lista com vários códigos, só os que não esconderam nada são marcados. Um `disable` de um código que já estava desligado por outro `disable` também sai como SEN073. Quando o código está em `off` no `senior-lsp.json`, a diretiva continua valendo como usada, porque o diagnóstico existia antes da configuração.
 
 O SEN072 e o SEN073 não se escondem por diretiva, mas mudam de nível no [`senior-lsp.json`](configuracao.md#arquivo-de-configuração).

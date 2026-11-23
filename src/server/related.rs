@@ -9,7 +9,7 @@ use crate::symbols::DefKind;
 impl Context<'_> {
     /// Acrescenta a informação relacionada aos diagnósticos que têm um outro lugar a mostrar. O
     /// comando depois do bloco (SEN061) aponta a `funcao` a que ele ainda pertence, e o parâmetro
-    /// usado fora da função (SEN063) aponta o parâmetro na função dele.
+    /// lido fora da função antes de ser gravado (SEN063) aponta o parâmetro na função dele.
     pub(crate) fn add_related(&self, diagnostics: &mut [Diagnostic]) {
         let symbols = &self.doc.symbols;
         let tree = &self.doc.tree;

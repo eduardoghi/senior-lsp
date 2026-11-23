@@ -14,6 +14,7 @@ mod field_search;
 mod folding;
 mod formatting;
 mod highlight;
+mod identifiers;
 mod ignore;
 mod implementation;
 mod inlay;
@@ -210,9 +211,10 @@ fn serve(connection: &Connection, out: Output) -> Result<()> {
     connection.initialize_finish(id, serde_json::to_value(result)?)?;
     log_option_warnings(out, params.options)?;
 
+    let configs = std::rc::Rc::new(std::cell::RefCell::new(config::Configs::default()));
     let mut server = Server {
         out,
-        documents: Documents::default(),
+        documents: Documents::with_configs(configs.clone()),
         encoding,
         default_kind,
         chosen: HashMap::new(),
@@ -226,7 +228,7 @@ fn serve(connection: &Connection, out: Output) -> Result<()> {
         snippets: params.snippets,
         progress: params.progress,
         index: Default::default(),
-        configs: Default::default(),
+        configs,
         published: Default::default(),
     };
     // O `initialize_finish` já esperou o `initialized`, então o editor está pronto.
@@ -502,7 +504,7 @@ struct Server<'a> {
     /// valer de novo quando ele for reaberto.
     chosen: HashMap<Uri, Context>,
     /// Arquivos `senior-lsp.json` já lidos.
-    configs: std::cell::RefCell<config::Configs>,
+    configs: std::rc::Rc<std::cell::RefCell<config::Configs>>,
     /// Arquivos para os quais o servidor publicou algum diagnóstico, para limpar a lista deles
     /// quando a análise da pasta ou a configuração passa a não achar nada.
     published: std::cell::RefCell<std::collections::HashSet<Uri>>,
@@ -1430,6 +1432,8 @@ impl Server<'_> {
     /// com a pasta inteira analisada, dos arquivos do disco.
     fn reload_config(&mut self) -> Result<()> {
         self.configs.borrow_mut().reload();
+        // A versão do ERP pode ter mudado, e os identificadores da diretiva saem do catálogo dela.
+        self.documents.rebuild()?;
         for uri in self.documents.uris() {
             self.publish(&uri)?;
         }

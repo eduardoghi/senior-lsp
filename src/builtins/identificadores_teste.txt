@@ -1,0 +1,26 @@
+# Identificadores fictícios que só os testes carregam, depois do identificadores.txt, para os
+# formatos que nenhum identificador do catálogo usa por enquanto e para os casos que os testes
+# precisam fixos, sem depender de um identificador sair do catálogo. O formato é o do catálogo, e o
+# código começa com ZZZ para ficar no fim da ordem.
+
+ZZZ-000CAMPO01 Identificador de teste com variável do catálogo e campos de usuário de uma tabela.
+    VSCODEMP numero Código da empresa do registro
+    $VS E999TST usu
+
+ZZZ-000CURIN01 Identificador de teste com variável de nome livre entre o prefixo e o sufixo.
+    $CPRA_ * tipo alfa
+
+ZZZ-000MISTO01 Identificador de teste com variável que vem como alfa ou como número.
+    VSMisto alfa|numero Variável com o tipo do ponto de execução
+
+ZZZ-000NUMER01 Identificador de teste com variável por número de mais de um tipo.
+    VSNumDsc numero retorna Quantidade de valores
+    $VValor # retorna tipo alfa;numero
+
+ZZZ-000NUMER02 Identificador de teste com variável por número de um tipo só.
+    $VSCodCp # tipo alfa
+
+ZZZ-000TABEX01 Identificador de teste com a tabela que só se sabe na execução.
+    VSNomTab alfa Nome da tabela
+    $VS * sufixo _Ant
+    $VS * sufixo _Nov

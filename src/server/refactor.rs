@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use lsp_types::{CodeAction, CodeActionKind, TextEdit, WorkspaceEdit};
 use text_size::{TextRange, TextSize};
 
-use super::extract::{CONTAINERS, first_token_ending_after, is_statement};
+use super::extract::{CONTAINERS, is_statement};
 use super::navigation::Context;
 use super::quickfix::{indentation, newline};
 use crate::symbols::{DefKind, VarType};
@@ -497,7 +497,7 @@ impl Context<'_> {
         if !self.clean(open) || !self.clean(close) {
             return None;
         }
-        let token = first_token_ending_after(tree, open.start());
+        let token = tree.tokens().ending_at_or_before(open.start());
         let braces = tree.tokens().kind(token) == SyntaxKind::LBrace;
         // Uma palavra colada no que vem depois viraria outro nome, e uma chave colada numa palavra
         // é caractere inválido para o compilador.

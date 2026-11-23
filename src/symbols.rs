@@ -3,13 +3,14 @@
 //! O compilador resolve os nomes pelo arquivo inteiro, sem diferença de caixa. Um `definir` vale
 //! antes dele no texto e dentro de qualquer função, porque toda variável é global, mesmo a
 //! definida dentro de uma função. A exceção é o parâmetro, que esconde a global de mesmo nome
-//! dentro da sua função. Fora dela o nome do parâmetro ainda compila, mas na execução ele não
-//! existe e o valor lido é lixo, por isso a referência fica marcada em [`Reference::foreign`].
+//! dentro da sua função. Fora dela o nome do parâmetro ainda compila e fica marcado em
+//! [`Reference::foreign`]. Lido sem ter sido gravado antes no mesmo trecho, o valor é lixo
+//! ([`Reference::unset`]). Gravado antes, a leitura devolve o valor gravado, como conferido no ERP.
 
 use text_size::{TextRange, TextSize};
 
 use crate::SyntaxKind::{
-    AlfaKw, CallExpr, CursorDef, DataKw, FieldExpr, FuncDecl, FuncImpl, Goto, Ident, Label,
+    AlfaKw, Assign, CallExpr, CursorDef, DataKw, FieldExpr, FuncDecl, FuncImpl, Goto, Ident, Label,
     ListDef, Name, NameRef, NumeroKw, ParamList, TableDef, VarDef, WsDef,
 };
 use crate::{Element, NodeId, Tree};
@@ -53,6 +54,8 @@ pub struct Reference {
     pub targets: Vec<usize>,
     /// O nome só existe como parâmetro de outra função.
     pub foreign: bool,
+    /// Leitura de parâmetro de outra função que o mesmo trecho ainda não gravou, que dá lixo.
+    pub unset: bool,
 }
 
 #[derive(Debug, Default)]
@@ -167,19 +170,36 @@ impl Symbols {
         for (i, def) in self.definitions.iter().enumerate() {
             by_name.entry(upper(&text[def.name])).or_default().push(i);
         }
+        // Fim da primeira atribuição a cada parâmetro de outra função, por trecho (a função ou o
+        // código principal). Os usos vêm na ordem do texto.
+        let mut written: FxHashMap<(Option<u32>, String), TextSize> = FxHashMap::default();
         for (node, namespace, function) in uses {
             let range = tree.text_range(node);
             let candidates = crate::with_upper(&text[range], |key| {
                 by_name.get(key).map(Vec::as_slice).unwrap_or(&[])
             });
             let (targets, foreign) = self.pick(candidates, namespace, function);
-            if !targets.is_empty() {
-                self.references.push(Reference {
-                    range,
-                    targets,
-                    foreign,
-                });
+            if targets.is_empty() {
+                continue;
             }
+            let mut unset = false;
+            if foreign {
+                let key = (function, upper(&text[range]));
+                match assignment_end(tree, node) {
+                    Some(end) => {
+                        written.entry(key).or_insert(end);
+                    }
+                    // O valor gravado só vale depois do comando que grava, então `p = p + 1`
+                    // ainda lê lixo.
+                    None => unset = written.get(&key).is_none_or(|&end| end > range.start()),
+                }
+            }
+            self.references.push(Reference {
+                range,
+                targets,
+                foreign,
+                unset,
+            });
         }
     }
 
@@ -288,6 +308,15 @@ fn namespace(tree: &Tree, node: NodeId) -> Option<Namespace> {
         CallExpr if first_child => Namespace::Function,
         _ => Namespace::Value,
     })
+}
+
+/// Fim do comando quando `node` é o nome que recebe o valor em `x = valor`. O `x++` e o `x--`
+/// leem o valor antes de gravar, então não contam como gravação.
+fn assignment_end(tree: &Tree, node: NodeId) -> Option<TextSize> {
+    let parent = tree.parent(node).filter(|&p| tree.kind(p) == Assign)?;
+    let mut children = tree.children(parent);
+    (children.next() == Some(node) && children.next().is_some())
+        .then(|| tree.text_range(parent).end())
 }
 
 pub(crate) fn var_type(tree: &Tree, node: NodeId) -> Option<VarType> {

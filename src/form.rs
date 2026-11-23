@@ -60,6 +60,12 @@ pub struct Inherited {
     /// Funções que só têm a `funcao` em regras que vêm depois desta na tela, em maiúsculas. A
     /// chamada a elas compila e para na execução, porque a regra seguinte não está carregada.
     later_implemented: std::collections::HashSet<String>,
+    /// Identificadores da diretiva `senior-lsp-identificador` da própria regra e as variáveis que
+    /// eles definem antes de rodá-la.
+    pub identifiers: Arc<crate::builtins::IdentifierScope>,
+    /// Catálogo de identificadores da versão do ERP do `senior-lsp.json`. `None` vale pela versão
+    /// mais nova.
+    catalog: Option<&'static crate::builtins::Catalog>,
 }
 
 // Na regra comum a herança é vazia, e as buscas saem antes de passar o nome para maiúsculas.
@@ -101,6 +107,29 @@ impl Inherited {
     pub fn implemented_later(&self, name: &str) -> bool {
         !self.later_implemented.is_empty()
             && crate::with_upper(name, |key| self.later_implemented.contains(key))
+    }
+
+    /// Catálogo de identificadores que vale para a regra.
+    pub fn catalog(&self) -> &'static crate::builtins::Catalog {
+        self.catalog
+            .unwrap_or_else(|| crate::builtins::catalog(None))
+    }
+
+    /// A mesma herança, com o catálogo de identificadores de uma versão do ERP.
+    pub fn with_catalog(&self, catalog: &'static crate::builtins::Catalog) -> Inherited {
+        Inherited {
+            catalog: Some(catalog),
+            ..self.clone()
+        }
+    }
+
+    /// A mesma herança, com os identificadores da diretiva da regra.
+    pub fn with_identifiers(&self, mut identifiers: crate::builtins::IdentifierScope) -> Inherited {
+        identifiers.expand(&self.dictionaries);
+        Inherited {
+            identifiers: Arc::new(identifiers),
+            ..self.clone()
+        }
     }
 
     /// Nenhuma definição de outra regra, só os dicionários de dados.

@@ -2,7 +2,7 @@
 
 ## Arquivo de configuração
 
-O `senior-lsp.json` muda o nível de cada código para uma pasta inteira, lista as tabelas que existem no banco fora do dicionário de dados e escolhe o que a formatação acerta. O servidor procura o arquivo subindo a partir da pasta do arquivo analisado, como o `.editorconfig`, e usa o primeiro que achar, sem juntar com os de cima.
+O `senior-lsp.json` muda o nível de cada código para uma pasta inteira, lista as tabelas que existem no banco fora do dicionário de dados, escolhe o que a formatação acerta e diz a versão do ERP. O servidor procura o arquivo subindo a partir da pasta do arquivo analisado, como o `.editorconfig`, e usa o primeiro que achar, sem juntar com os de cima.
 
 ```json
 {
@@ -14,7 +14,8 @@ O `senior-lsp.json` muda o nível de cada código para uma pasta inteira, lista 
         { "files": "Modelos/**", "diagnostics": { "SEN048": "off" } }
     ],
     "extraTables": ["TB_CRIADA_NO_BANCO"],
-    "format": { "spaces": false }
+    "format": { "spaces": false },
+    "erpVersion": "5.10.4.139"
 }
 ```
 
@@ -23,6 +24,7 @@ O `senior-lsp.json` muda o nível de cada código para uma pasta inteira, lista 
 - Os erros de sintaxe não mudam de nível.
 - O `format.spaces` com `false` deixa a formatação só com o recuo, sem mexer no espaço dentro das linhas. Sem a chave, os dois mudam.
 - O `extraTables` lista tabelas e visões criadas direto no banco, que o SEN086 não cobra no SQL nativo. A correção rápida do SEN086 acrescenta a tabela ao arquivo que vale para a regra e grava no disco. Sem arquivo, cria um na pasta do workspace que tem a regra. Os nomes não diferenciam maiúsculas. A lista não vale para o Senior SQL 2 nem para o SELECT do cursor, que procuram a tabela no dicionário. Uma diretiva que só escondia o SEN086 de uma tabela da lista passa a sair como SEN073.
+- O `erpVersion` escolhe o catálogo de [identificadores de regra](regras.md#identificador-da-regra) da versão do ERP, com os quatro números (`5.10.4.139`). O servidor traz um catálogo por versão, e uma versão sem catálogo usa o da anterior mais próxima, porque o que uma versão tem continua até a próxima com catálogo. Uma versão mais antiga que todas usa o catálogo mais antigo, e sem a chave vale o mais novo.
 - Um JSON inválido faz o servidor ignorar o arquivo e mostrar um aviso (`window/showMessage`), e a análise segue sem configuração. Chave desconhecida, código que não existe e nível inválido também viram aviso, e o resto do arquivo vale.
 - A configuração vale nos arquivos abertos e na análise da pasta inteira. Quando o editor avisa que um `senior-lsp.json` mudou (o VS Code avisa), o servidor lê de novo e publica os diagnósticos outra vez. Nos editores que não avisam, como o Kate, a leitura é refeita ao abrir qualquer arquivo.
 

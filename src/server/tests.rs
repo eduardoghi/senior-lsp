@@ -5407,6 +5407,502 @@ fn mensagem_do_que_falta_na_sintaxe() {
 }
 
 #[test]
+fn diretiva_de_identificador_sem_aviso_quando_bem_escrita() {
+    let avisos = |text: &str| -> Vec<String> {
+        let (editor, _) = Editor::start(None);
+        editor.open(RULE, 1, text);
+        let d = editor.diagnostics();
+        editor.stop();
+        d.diagnostics
+            .into_iter()
+            .filter_map(|d| match d.code {
+                Some(lsp_types::NumberOrString::String(c)) if c == "SEN072" => Some(d.message),
+                _ => None,
+            })
+            .collect()
+    };
+    // Código que não está no catálogo, mas no formato, também passa.
+    assert!(
+        avisos("@ senior-lsp-identificador CPR-420APROC01, CPR-999NOVO001 @\nx = 1;").is_empty()
+    );
+    let errado = avisos("@ senior-lsp-identificador 420APROC01 @\nx = 1;");
+    assert_eq!(errado.len(), 1);
+    assert!(
+        errado[0].contains("não é um código de identificador"),
+        "{errado:?}"
+    );
+}
+
+#[test]
+fn completar_codigo_da_diretiva_de_identificador() {
+    // Itens no ponto marcado com `|`, com o trecho que o código troca.
+    let itens = |source: &str| -> Vec<(String, String, Option<String>)> {
+        let at = source.find('|').unwrap();
+        let text = source.replacen('|', "", 1);
+        let line = text[..at].matches('\n').count() as u32;
+        let character = (at - text[..at].rfind('\n').map_or(0, |p| p + 1)) as u32;
+        let (mut editor, _) = Editor::start(None);
+        editor.open(RULE, 1, &text);
+        let response = editor.request(
+            lsp_types::request::Completion::METHOD,
+            json!({ "textDocument": { "uri": RULE },
+                    "position": { "line": line, "character": character } }),
+        );
+        let items: Vec<lsp_types::CompletionItem> =
+            serde_json::from_value(response.response_result.unwrap()).unwrap();
+        editor.stop();
+        items
+            .into_iter()
+            .map(|i| {
+                let troca = match i.text_edit {
+                    Some(lsp_types::CompletionTextEdit::Edit(e)) => {
+                        let linha = text.lines().nth(e.range.start.line as usize).unwrap();
+                        linha[e.range.start.character as usize..e.range.end.character as usize]
+                            .to_owned()
+                    }
+                    _ => "?".to_owned(),
+                };
+                (i.label, troca, i.detail)
+            })
+            .collect()
+    };
+    let dois = itens("@ senior-lsp-identificador CPR-420APROC0| @\nx = 1;");
+    let rotulos: Vec<_> = dois.iter().map(|i| (i.0.as_str(), i.1.as_str())).collect();
+    assert_eq!(
+        rotulos,
+        [
+            ("CPR-420APROC01", "CPR-420APROC0"),
+            ("CPR-420APROC02", "CPR-420APROC0")
+        ]
+    );
+    assert!(
+        dois[0]
+            .2
+            .as_deref()
+            .unwrap()
+            .starts_with("Indicar se deve ser gerado controle")
+    );
+    assert!(dois[0].2.as_deref().unwrap().ends_with('…'));
+    // Logo depois do nome, todos. O que a diretiva já cita sai da lista.
+    assert_eq!(itens("@ senior-lsp-identificador | @").len(), 1693);
+    let resto = itens("@ senior-lsp-identificador CPR-420APROC01, cpr-420aproc0| @");
+    assert_eq!(
+        resto.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(),
+        ["CPR-420APROC02"]
+    );
+    // No meio do código, a troca leva a palavra inteira, e a caixa não importa.
+    let meio = itens("@ SENIOR-LSP-IDENTIFICADOR cpr-420aproc|0 @");
+    assert_eq!(
+        (meio[0].0.as_str(), meio[0].1.as_str()),
+        ("CPR-420APROC01", "cpr-420aproc0")
+    );
+    // Comentário de bloco e comentário ainda sem fechar também valem.
+    assert_eq!(
+        itens("/* senior-lsp-identificador CPR-420APROC0| */").len(),
+        2
+    );
+    assert_eq!(
+        itens("x = 1;\n@ senior-lsp-identificador CPR-420APROC0|").len(),
+        2
+    );
+    assert_eq!(
+        itens("x = 1;\n/* senior-lsp-identificador CPR-420APROC0|").len(),
+        2
+    );
+    // Dentro do delimitador que abre o comentário também não.
+    assert!(itens("/|* senior-lsp-identificador CPR-420APROC0 */").is_empty());
+    // No nome da diretiva, num comentário qualquer e fora do comentário, não sai identificador.
+    assert!(itens("@ senior-lsp-identifica| @").is_empty());
+    assert!(itens("@ outro texto CPR-420AP| @").is_empty());
+    assert!(
+        !itens("definir numero nCPR;\nnC|")
+            .iter()
+            .any(|i| i.0.starts_with("CPR-"))
+    );
+}
+
+#[test]
+fn variaveis_do_identificador_valem_como_definidas() {
+    let avisos = |text: &str| -> Vec<(String, String)> {
+        let (editor, _) = Editor::start(None);
+        editor.open(RULE, 1, text);
+        let d = editor.diagnostics();
+        editor.stop();
+        d.diagnostics
+            .into_iter()
+            .map(|x| {
+                let line = text.lines().nth(x.range.start.line as usize).unwrap();
+                let code = match x.code {
+                    Some(lsp_types::NumberOrString::String(c)) => c,
+                    _ => String::new(),
+                };
+                let trecho =
+                    &line[x.range.start.character as usize..x.range.end.character as usize];
+                (code, trecho.to_owned())
+            })
+            .collect()
+    };
+    let s = |code: &str, trecho: &str| (code.to_owned(), trecho.to_owned());
+    let corpo = "definir alfa a; definir numero n;\na = VSCodEmp;\nn = VSTnsPro;\nVSExiApr = \"SIM\";\na = xyz;\n";
+    // Com a diretiva, cada variável tem o tipo do catálogo. Com todos os códigos no catálogo, o
+    // nome que não é variável deles é número, como o compilador cria.
+    assert_eq!(
+        avisos(&format!(
+            "@ senior-lsp-identificador CPR-420APROC01 @\n{corpo}"
+        )),
+        [
+            s("SEN043", "VSCodEmp"),
+            s("SEN045", "VSTnsPro"),
+            s("SEN043", "xyz")
+        ]
+    );
+    // Sem a diretiva, nada se sabe dessas variáveis.
+    assert!(avisos(corpo).is_empty());
+    // A variável que o identificador passa ora alfa, ora número, não tem o tipo conferido.
+    let misto = "@ senior-lsp-identificador ZZZ-000MISTO01 @\n\
+                 definir alfa a; definir numero n;\na = VSMisto;\nn = VSMisto;\n";
+    assert!(avisos(misto).is_empty());
+    // Com um código fora do catálogo, o nome desconhecido pode ser variável dele.
+    assert_eq!(
+        avisos(&format!(
+            "@ senior-lsp-identificador CPR-420APROC01 CPR-999NOVO001 @\n{corpo}"
+        )),
+        [s("SEN043", "VSCodEmp"), s("SEN045", "VSTnsPro")]
+    );
+}
+
+#[test]
+fn definir_com_outro_tipo_que_o_identificador_cita_o_identificador() {
+    let (editor, _) = Editor::start(None);
+    editor.open(
+        RULE,
+        1,
+        "@ senior-lsp-identificador CPR-420APROC01 @\ndefinir alfa VSCodEmp;\nVSCodEmp = \"1\";\n",
+    );
+    let d = editor.diagnostics();
+    editor.stop();
+    let sen101: Vec<_> = d
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == Some(lsp_types::NumberOrString::String("SEN101".to_owned())))
+        .collect();
+    assert_eq!(sen101.len(), 1, "{:?}", d.diagnostics);
+    assert_eq!(
+        sen101[0].severity,
+        Some(lsp_types::DiagnosticSeverity::ERROR)
+    );
+    assert_eq!(
+        sen101[0].message,
+        "VSCodEmp vem do identificador CPR-420APROC01 como número, e o mesmo nome com outro tipo \
+         não compila (Definição inválida: variável \"VSCODEMP\" já está definida como número)."
+    );
+}
+
+#[test]
+fn tabela_e_campo_que_o_identificador_nao_expoe() {
+    let (editor, _) = Editor::start(None);
+    editor.open(
+        RULE,
+        1,
+        "@ senior-lsp-identificador VEN-140ALPES01 @\nE140IPV.VlrLiq = 1;\nn = E140NFV.VlrLiq;\n",
+    );
+    let d = editor.diagnostics();
+    editor.stop();
+    let mensagem = |code: &str| {
+        let code = Some(lsp_types::NumberOrString::String(code.to_owned()));
+        let achados: Vec<_> = d.diagnostics.iter().filter(|d| d.code == code).collect();
+        assert_eq!(achados.len(), 1, "{:?}", d.diagnostics);
+        assert_eq!(
+            achados[0].severity,
+            Some(lsp_types::DiagnosticSeverity::WARNING)
+        );
+        achados[0].message.clone()
+    };
+    assert_eq!(
+        mensagem("SEN114"),
+        "O identificador VEN-140ALPES01 só lê de volta os campos PESLIQ, PESBRU da tabela \
+         E140IPV, e o valor gravado em VlrLiq se perde."
+    );
+    assert_eq!(
+        mensagem("SEN113"),
+        "A tabela E140NFV não é exposta pelo identificador VEN-140ALPES01. As tabelas expostas \
+         são E115CES, E140IPV."
+    );
+}
+
+#[test]
+fn completar_tabela_exposta_e_os_campos_dela() {
+    let completar = |text: &str, line: u32, character: u32| -> Vec<lsp_types::CompletionItem> {
+        let (mut editor, _) = Editor::start(None);
+        editor.open(RULE, 1, text);
+        let response = editor.request(
+            lsp_types::request::Completion::METHOD,
+            json!({ "textDocument": { "uri": RULE },
+                    "position": { "line": line, "character": character } }),
+        );
+        editor.stop();
+        serde_json::from_value(response.response_result.unwrap()).unwrap()
+    };
+    let diretiva = "@ senior-lsp-identificador VEN-140ALPES01 @\n";
+    // As tabelas expostas entram com os nomes, junto das variáveis do identificador.
+    let nomes = completar(&format!("{diretiva}n = E14"), 1, 7);
+    let tabela = nomes
+        .iter()
+        .find(|i| i.label == "E140IPV")
+        .expect("E140IPV");
+    assert_eq!(tabela.kind, Some(lsp_types::CompletionItemKind::STRUCT));
+    assert_eq!(
+        tabela.detail.as_deref(),
+        Some("tabela exposta pelo identificador VEN-140ALPES01")
+    );
+    assert!(!nomes.iter().any(|i| i.label == "E140NFV"));
+    // Só a que começa com o que foi digitado.
+    let outro = completar(&format!("{diretiva}n = PES"), 1, 7);
+    assert!(!outro.iter().any(|i| i.label == "E140IPV"));
+    // Depois do ponto, sem o dicionário, ficam os campos que o identificador lista.
+    let campos = completar(&format!("{diretiva}n = E140IPV."), 1, 12);
+    assert_eq!(
+        campos.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+        ["PESLIQ", "PESBRU"]
+    );
+}
+
+#[test]
+fn detalhes_do_completar_e_do_hover_do_identificador() {
+    let completar = |text: &str, line: u32, character: u32| -> Vec<lsp_types::CompletionItem> {
+        let (mut editor, _) = Editor::start(None);
+        editor.open(RULE, 1, text);
+        let response = editor.request(
+            lsp_types::request::Completion::METHOD,
+            json!({ "textDocument": { "uri": RULE },
+                    "position": { "line": line, "character": character } }),
+        );
+        editor.stop();
+        serde_json::from_value(response.response_result.unwrap()).unwrap()
+    };
+    // O código vem como valor, com a finalidade, o número de variáveis e o link.
+    let codigos = completar("@ senior-lsp-identificador CPR-420APROC01 @\n", 0, 41);
+    assert_eq!(codigos.len(), 1);
+    assert_eq!(codigos[0].kind, Some(lsp_types::CompletionItemKind::VALUE));
+    let doc = match &codigos[0].documentation {
+        Some(lsp_types::Documentation::MarkupContent(m)) => m.value.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(doc.ends_with(
+        "8 variáveis. [Documentação da Senior](https://documentacao.senior.com.br/\
+         gestaoempresarialerp/5.10.4/identificadores_regras/cpr_420aproc01)"
+    ));
+    // Depois do fim do comentário não é mais a diretiva.
+    for text in [
+        "@ senior-lsp-identificador CPR-420APROC0 @x",
+        "/* senior-lsp-identificador CPR-420APROC0 */x",
+    ] {
+        let fim = text.len() as u32 - 1;
+        assert!(
+            !completar(text, 0, fim)
+                .iter()
+                .any(|i| i.label.starts_with("CPR-")),
+            "{text}"
+        );
+    }
+    // A variável do identificador vem como variável, junto das de outras regras, e só a que
+    // começa com o que foi digitado.
+    let itens = completar(
+        "@ senior-lsp-identificador CPR-420APROC02 @\nx = CPRAINS;\n",
+        1,
+        11,
+    );
+    let item = itens.iter().find(|i| i.label == "CPRAINSERIR").unwrap();
+    assert_eq!(item.kind, Some(lsp_types::CompletionItemKind::VARIABLE));
+    assert_eq!(item.sort_text.as_deref(), Some("1cprainserir"));
+    assert!(matches!(&item.documentation,
+        Some(lsp_types::Documentation::MarkupContent(m)) if m.value.contains("Variável do identificador")));
+    assert!(!itens.iter().any(|i| i.label == "CPRNCODEMP"));
+
+    let hover = |text: &str, line: u32, character: u32| -> String {
+        let (mut editor, _) = Editor::start(None);
+        editor.open(RULE, 1, text);
+        let r = editor.request(
+            HoverRequest::METHOD,
+            json!({ "textDocument": { "uri": RULE },
+                    "position": { "line": line, "character": character } }),
+        );
+        editor.stop();
+        r.response_result.unwrap()["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let url = |page: &str| {
+        format!(
+            "https://documentacao.senior.com.br/gestaoempresarialerp/5.10.4/identificadores_regras/{page}"
+        )
+    };
+    // Com dois identificadores, os dois links. A descrição sem ponto ganha o ponto.
+    assert_eq!(
+        hover(
+            "@ senior-lsp-identificador CPR-420APROC01 EST-220COEMB01 @\nx = VSCodEmp;\n",
+            1,
+            5
+        ),
+        format!(
+            "```lsp\nnumero VSCODEMP\n```\nVariável dos identificadores [CPR-420APROC01]({}), \
+             [EST-220COEMB01]({}). Código da empresa da ordem de compra.",
+            url("cpr_420aproc01"),
+            url("est_220coemb01")
+        )
+    );
+    // A data aparece como data, que é o que a documentação diz.
+    assert!(
+        hover(
+            "@ senior-lsp-identificador CPA-501IMPVC01 @\nx = VSDatPgt;\n",
+            1,
+            5
+        )
+        .starts_with("```lsp\ndata VSDatPgt\n```")
+    );
+    // A descrição que termina em parêntese também ganha o ponto antes do retorno.
+    assert_eq!(
+        hover(
+            "@ senior-lsp-identificador CPR-420APROC01 @\nx = VSExiApr;\n",
+            1,
+            5
+        ),
+        format!(
+            "```lsp\nalfa VSEXIAPR\n```\nVariável do identificador [CPR-420APROC01]({}). \
+             Indicativo se exige aprovação (SIM- Exige aprovação, NAO - Não exige aprovação). O \
+             ERP lê o valor de volta depois da regra.",
+            url("cpr_420aproc01")
+        )
+    );
+}
+
+#[test]
+fn sql_e_extracao_com_variavel_do_identificador() {
+    let diretiva = "@ senior-lsp-identificador CPR-420APROC01 @\n";
+    let corpo = "definir cursor cur; definir numero x;\nx = VSCodEmp;\n\
+                 cur.SQL \"SELECT A FROM T WHERE A = :VSCodEmp\";\n";
+    // O `:nome` de uma variável do identificador não precisa ter aparecido antes.
+    let sen079 = |text: &str| {
+        let (editor, _) = Editor::start(None);
+        editor.open(RULE, 1, text);
+        let d = editor.diagnostics();
+        editor.stop();
+        d.diagnostics
+            .iter()
+            .filter(|d| d.code == Some(lsp_types::NumberOrString::String("SEN079".to_owned())))
+            .count()
+    };
+    let so_sql = "definir cursor cur;\ncur.SQL \"SELECT A FROM T WHERE A = :VSCodEmp\";\n";
+    assert_eq!(sen079(so_sql), 1);
+    assert_eq!(sen079(&format!("{diretiva}{so_sql}")), 0);
+    // Extrair a linha que é o primeiro uso do nome só é recusado sem a diretiva.
+    assert_eq!(extract_lines(corpo, 1, 1), None);
+    assert!(extract_lines(&format!("{diretiva}{corpo}"), 2, 2).is_some());
+}
+
+#[test]
+fn dica_completar_e_hover_das_variaveis_do_identificador() {
+    let diretiva = "@ senior-lsp-identificador CPR-420APROC02 @\n";
+    // A dica de tipo sai no nome sem definir, e não na variável do identificador, que aqui não
+    // começa com VS. Com a lista real, um nome com VS que não é dela também ganha a dica.
+    let dicas = |text: &str| -> Vec<(u32, u32)> {
+        let (mut editor, _) = Editor::start(None);
+        editor.open(RULE, 1, text);
+        let response = editor.request(
+            lsp_types::request::InlayHintRequest::METHOD,
+            json!({ "textDocument": { "uri": RULE },
+                    "range": { "start": { "line": 0, "character": 0 },
+                               "end": { "line": 9, "character": 0 } } }),
+        );
+        let hints: Vec<lsp_types::InlayHint> =
+            serde_json::from_value(response.response_result.unwrap()).unwrap();
+        editor.stop();
+        hints
+            .into_iter()
+            .filter(|h| h.kind == Some(lsp_types::InlayHintKind::TYPE))
+            .map(|h| (h.position.line, h.position.character))
+            .collect()
+    };
+    let corpo = "nValor = CPRNCODEMP;\nVSXyz = 1;\n";
+    assert_eq!(dicas(&format!("{diretiva}{corpo}")), [(1, 6), (2, 5)]);
+    // Sem a diretiva, a variável do identificador ganha a dica e o nome com VS não.
+    assert_eq!(dicas(corpo), [(0, 6), (0, 19)]);
+
+    let (mut editor, _) = Editor::start(None);
+    let text = format!("{diretiva}x = CPRAINS;\nCPRNCODEMP = 1;\n");
+    editor.open(RULE, 1, &text);
+    let response = editor.request(
+        lsp_types::request::Completion::METHOD,
+        json!({ "textDocument": { "uri": RULE }, "position": { "line": 1, "character": 11 } }),
+    );
+    let items: Vec<lsp_types::CompletionItem> =
+        serde_json::from_value(response.response_result.unwrap()).unwrap();
+    let item = items
+        .iter()
+        .find(|i| i.label == "CPRAINSERIR")
+        .expect("CPRAINSERIR");
+    assert_eq!(item.detail.as_deref(), Some("alfa CPRAINSERIR"));
+    let hover = editor.request(
+        HoverRequest::METHOD,
+        json!({ "textDocument": { "uri": RULE }, "position": { "line": 2, "character": 3 } }),
+    );
+    let hover = hover.response_result.unwrap()["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        hover.starts_with("```lsp\nnumero CPRNCODEMP\n```"),
+        "{hover}"
+    );
+    assert!(
+        hover.contains("[CPR-420APROC02](https://documentacao.senior.com.br/"),
+        "{hover}"
+    );
+    editor.stop();
+
+    // O `definir` da própria regra vale antes da variável do identificador.
+    let (mut editor, _) = Editor::start(None);
+    editor.open(
+        RULE,
+        1,
+        &format!("{diretiva}definir alfa CPRNCODEMP;\nCPRNCODEMP = \"1\";\n"),
+    );
+    let hover = editor.request(
+        HoverRequest::METHOD,
+        json!({ "textDocument": { "uri": RULE }, "position": { "line": 2, "character": 3 } }),
+    );
+    let hover = hover.response_result.unwrap()["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(hover.contains("definir alfa CPRNCODEMP"), "{hover}");
+    editor.stop();
+
+    // A variável que o identificador passa ora alfa, ora número.
+    let (mut editor, _) = Editor::start(None);
+    editor.open(
+        RULE,
+        1,
+        "@ senior-lsp-identificador ZZZ-000MISTO01 @\nx = VSMisto;\n",
+    );
+    let hover = editor.request(
+        HoverRequest::METHOD,
+        json!({ "textDocument": { "uri": RULE }, "position": { "line": 1, "character": 6 } }),
+    );
+    let hover = hover.response_result.unwrap()["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        hover.starts_with("```lsp\nalfa ou numero VSMisto\n```"),
+        "{hover}"
+    );
+    assert!(hover.contains("o tipo não é conferido"), "{hover}");
+    editor.stop();
+}
+
+#[test]
 fn capacidades_anunciadas() {
     let (editor, _) = Editor::start(None);
     let caps = &editor.capabilities;

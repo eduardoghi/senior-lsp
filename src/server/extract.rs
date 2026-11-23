@@ -125,7 +125,7 @@ impl Context<'_> {
         // Fora dos comandos só pode haver comentário e espaço, senão a seleção pega pedaço de
         // outra coisa, como a chave do bloco.
         let tokens = tree.tokens();
-        let first_token = first_token_ending_after(tree, selection.start());
+        let first_token = tree.tokens().ending_at_or_before(selection.start());
         let mut next = 0;
         for t in first_token..tokens.len() {
             let range = tokens.range(t);
@@ -234,6 +234,7 @@ impl Context<'_> {
         let known = |name: &str| {
             crate::builtins::system_variable(name, self.doc.context).is_some()
                 || self.doc.inherited.variable(name).is_some()
+                || self.doc.inherited.identifiers.variable(name).is_some()
         };
         let after: Vec<TextRange> = super::sql_variables(&self.doc.tree, text)
             .into_iter()
@@ -321,7 +322,7 @@ impl Context<'_> {
         }
         // O `:nome` de dentro de um texto de SQL também lê a variável.
         let tokens = tree.tokens();
-        for t in first_token_ending_after(tree, span.start())..tokens.len() {
+        for t in tree.tokens().ending_at_or_before(span.start())..tokens.len() {
             let range = tokens.range(t);
             if range.start() >= span.end() {
                 break;
@@ -352,6 +353,7 @@ impl Context<'_> {
                 || doc.inherited.is_entry(name)
                 || builtins::lookup(name, doc.context).is_some()
                 || builtins::system_variable(name, doc.context).is_some()
+                || doc.inherited.identifiers.variable(name).is_some()
         };
         (1..)
             .map(|n| match n {
@@ -412,7 +414,7 @@ impl Context<'_> {
         let text = &self.doc.text;
         let tokens = tree.tokens();
         let mut inside_string = Vec::new();
-        for t in first_token_ending_after(tree, span.start())..tokens.len() {
+        for t in tree.tokens().ending_at_or_before(span.start())..tokens.len() {
             let range = tokens.range(t);
             if range.start() >= span.end() {
                 break;
@@ -549,21 +551,6 @@ pub(super) fn is_statement(kind: SyntaxKind) -> bool {
             | FieldCommand
             | KeywordStmt
     )
-}
-
-/// Índice do primeiro token que termina depois de `offset`.
-pub(super) fn first_token_ending_after(tree: &crate::Tree, offset: TextSize) -> usize {
-    let tokens = tree.tokens();
-    let (mut lo, mut hi) = (0, tokens.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if tokens.range(mid).end() <= offset {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
 }
 
 /// Os nomes depois de `:` dentro de um literal de texto, como o `nCod` de `"... = :nCod"`.

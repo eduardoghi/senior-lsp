@@ -1,8 +1,10 @@
 //! Arquivo `senior-lsp.json`, que muda o nível dos diagnósticos de uma pasta, lista as tabelas
-//! que existem no banco fora do dicionário de dados e escolhe o que a formatação acerta.
+//! que existem no banco fora do dicionário de dados, escolhe o que a formatação acerta e diz a
+//! versão do ERP, que escolhe o catálogo de identificadores de regra.
 //!
 //! ```json
 //! {
+//!     "erpVersion": "5.10.4.139",
 //!     "diagnostics": { "SEN048": "off", "SEN071": "hint" },
 //!     "overrides": [
 //!         { "files": "Modelos/**", "diagnostics": { "SEN048": "off" } }
@@ -71,6 +73,8 @@ pub(crate) struct Levels {
     extra_tables: Arc<HashSet<String>>,
     /// O `format.spaces` com `false`, que deixa a formatação só com o recuo.
     format_without_spaces: bool,
+    /// O `erpVersion`, que escolhe o catálogo de identificadores de regra.
+    erp_version: Option<Arc<str>>,
 }
 
 impl Levels {
@@ -78,9 +82,13 @@ impl Levels {
     pub(crate) fn from_map(levels: HashMap<String, Level>) -> Levels {
         Levels {
             levels: Arc::new(levels),
-            extra_tables: Arc::default(),
-            format_without_spaces: false,
+            ..Levels::default()
         }
+    }
+
+    /// A versão do ERP do `erpVersion`, como `5.10.4.139`.
+    pub(crate) fn erp_version(&self) -> Option<&str> {
+        self.erp_version.as_deref()
     }
 
     pub(crate) fn get(&self, code: &str) -> Option<Level> {
@@ -112,6 +120,7 @@ pub(crate) struct Config {
     overrides: Vec<Override>,
     extra_tables: Arc<HashSet<String>>,
     format_without_spaces: bool,
+    erp_version: Option<Arc<str>>,
 }
 
 impl Config {
@@ -129,6 +138,7 @@ impl Config {
             overrides: Vec::new(),
             extra_tables: Arc::default(),
             format_without_spaces: false,
+            erp_version: None,
         };
         for (key, value) in &root {
             match key.as_str() {
@@ -148,6 +158,15 @@ impl Config {
                 }
                 "extraTables" => config.extra_tables = Arc::new(extra_tables(value, warnings)),
                 "format" => config.format_without_spaces = !format_spaces(value, warnings),
+                "erpVersion" => match value.as_str() {
+                    Some(v) if crate::builtins::parse_erp_version(v).is_some() => {
+                        config.erp_version = Some(v.into());
+                    }
+                    _ => warnings.push(
+                        "\"erpVersion\" precisa ser a versão do ERP, como \"5.10.4.139\"."
+                            .to_owned(),
+                    ),
+                },
                 other => warnings.push(format!("A chave \"{other}\" não é usada.")),
             }
         }
@@ -176,6 +195,7 @@ impl Config {
             levels,
             extra_tables: self.extra_tables.clone(),
             format_without_spaces: self.format_without_spaces,
+            erp_version: self.erp_version.clone(),
         }
     }
 }
@@ -314,6 +334,8 @@ pub(crate) struct Configs {
     /// Avisos já mandados ao editor, para não repetir a cada arquivo aberto enquanto o
     /// `senior-lsp.json` continua o mesmo.
     warned: HashSet<String>,
+    /// Avisos de uma leitura feita fora do [`Configs::levels`], que esperam a próxima chamada a ele.
+    pending: Vec<String>,
 }
 
 impl Configs {
@@ -334,6 +356,7 @@ impl Configs {
     /// Níveis do arquivo. O que há para avisar o editor, como JSON inválido, vai para `warnings`
     /// uma vez por leitura do `senior-lsp.json`.
     pub(crate) fn levels(&mut self, file: &Path, warnings: &mut Vec<String>) -> Levels {
+        warnings.append(&mut self.pending);
         let Some(path) = self.find(file) else {
             return Levels::default();
         };
@@ -347,6 +370,15 @@ impl Configs {
             .as_ref()
             .map(|c| c.levels_for(file))
             .unwrap_or_default()
+    }
+
+    /// A versão do ERP do `senior-lsp.json` que vale para o arquivo. Os avisos da leitura ficam
+    /// para a próxima chamada a [`Configs::levels`], que os manda ao editor.
+    pub(crate) fn erp_version(&mut self, file: &Path) -> Option<String> {
+        let mut warnings = Vec::new();
+        let levels = self.levels(file, &mut warnings);
+        self.pending.append(&mut warnings);
+        levels.erp_version().map(str::to_owned)
     }
 
     /// `senior-lsp.json` mais perto do arquivo, subindo pelas pastas.
@@ -728,5 +760,24 @@ mod tests {
         let (config, warnings) = parse(r#"{ "format": { "spaces": "nao", "outra": 1 } }"#);
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(config.unwrap().levels_for(file).format_spaces());
+    }
+
+    #[test]
+    fn versao_do_erp() {
+        let file = Path::new("/repo/R/Rule.txt");
+        let (config, warnings) = parse(r#"{ "erpVersion": "5.10.4.134" }"#);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            config.unwrap().levels_for(file).erp_version(),
+            Some("5.10.4.134")
+        );
+        let (config, _) = parse("{}");
+        assert_eq!(config.unwrap().levels_for(file).erp_version(), None);
+        // O que não é uma versão de quatro números vira aviso e fica de fora.
+        for errado in [r#""5.10.4""#, r#""5.10.4.x""#, "139"] {
+            let (config, warnings) = parse(&format!(r#"{{ "erpVersion": {errado} }}"#));
+            assert_eq!(warnings.len(), 1, "{errado}: {warnings:?}");
+            assert_eq!(config.unwrap().levels_for(file).erp_version(), None);
+        }
     }
 }

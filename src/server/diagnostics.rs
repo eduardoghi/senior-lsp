@@ -261,8 +261,8 @@ fn describe_check(check: &Check, tree: &Tree, text: &str) -> (&'static str, Stri
         ),
         CheckKind::ForeignParameter => (
             "SEN063",
-            "Parâmetro de outra função. Compila, mas o parâmetro só existe durante a chamada \
-             da função dele, e aqui o valor lido é lixo."
+            "Parâmetro de outra função lido antes de ser gravado aqui. Compila, mas fora da \
+             chamada da função dele o valor é lixo."
                 .to_owned(),
         ),
         CheckKind::NonAlfaMessageText => (
@@ -760,16 +760,24 @@ fn describe_check(check: &Check, tree: &Tree, text: &str) -> (&'static str, Stri
                 .to_owned(),
         ),
         CheckKind::ConflictingDefinition => {
-            let (variable, before) = name.split_once('|').unwrap_or((name, ""));
-            (
-                "SEN101",
-                format!(
-                    "{variable} já foi definida como {before}, e o mesmo nome com outro tipo não \
-                     compila (Definição inválida: variável \"{}\" já está definida como \
-                     {before}).",
-                    variable.to_uppercase()
+            let mut parts = name.splitn(3, '|');
+            let variable = parts.next().unwrap_or(name);
+            let before = parts.next().unwrap_or("");
+            let compiler = format!(
+                "(Definição inválida: variável \"{}\" já está definida como {before})",
+                variable.to_uppercase()
+            );
+            let message = match parts.next() {
+                Some(codes) => format!(
+                    "{variable} vem do identificador {codes} como {before}, e o mesmo nome com \
+                     outro tipo não compila {compiler}."
                 ),
-            )
+                None => format!(
+                    "{variable} já foi definida como {before}, e o mesmo nome com outro tipo não \
+                     compila {compiler}."
+                ),
+            };
+            ("SEN101", message)
         }
         CheckKind::CallWithoutImplementation => (
             "SEN102",
@@ -865,6 +873,46 @@ fn describe_check(check: &Check, tree: &Tree, text: &str) -> (&'static str, Stri
                      com {real} linhas."
                 ),
             )
+        }
+        CheckKind::TableNotExposed => {
+            let (codes, others) = name.split_once('|').unwrap_or((name, ""));
+            let table = &text[check.range];
+            let who = if codes.contains(',') {
+                format!("pelos identificadores {codes}")
+            } else {
+                format!("pelo identificador {codes}")
+            };
+            let exposed = if others.is_empty() {
+                "Nenhuma tabela é exposta por ele.".to_owned()
+            } else {
+                format!("As tabelas expostas são {others}.")
+            };
+            (
+                "SEN113",
+                format!("A tabela {table} não é exposta {who}. {exposed}"),
+            )
+        }
+        CheckKind::FieldNotExposed => {
+            let mut parts = name.split('|');
+            let reason = parts.next().unwrap_or("");
+            let codes = parts.next().unwrap_or("");
+            let table = parts.next().unwrap_or("");
+            let returns = parts.next().unwrap_or("");
+            let field = &text[check.range];
+            let message = match (reason, returns.is_empty()) {
+                ("falta", _) => {
+                    format!("A tabela {table} não tem o campo {field} no dicionário de dados.")
+                }
+                (_, true) => format!(
+                    "O identificador {codes} não lê de volta nenhum campo da tabela {table}, e o \
+                     valor gravado em {field} se perde."
+                ),
+                (_, false) => format!(
+                    "O identificador {codes} só lê de volta os campos {returns} da tabela \
+                     {table}, e o valor gravado em {field} se perde."
+                ),
+            };
+            ("SEN114", message)
         }
         CheckKind::UnusedParameter => (
             "SEN091",
@@ -1329,6 +1377,8 @@ mod tests {
             CheckKind::RepeatedLabel,
             CheckKind::LabelsSameStart,
             CheckKind::TableSizeOverflow,
+            CheckKind::TableNotExposed,
+            CheckKind::FieldNotExposed,
             CheckKind::CommandSql2(Sql2Error::Join),
             CheckKind::CommandSql2(Sql2Error::UnknownTable),
             CheckKind::CommandSql2(Sql2Error::UnknownSymbol),
@@ -1421,6 +1471,8 @@ mod tests {
                 | CheckKind::RepeatedLabel
                 | CheckKind::LabelsSameStart
                 | CheckKind::TableSizeOverflow
+                | CheckKind::TableNotExposed
+                | CheckKind::FieldNotExposed
                 | CheckKind::CommandSql2(_) => {}
             }
         }

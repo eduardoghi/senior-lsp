@@ -577,6 +577,9 @@ impl Context<'_> {
         if let Some(items) = self.sql_completion(offset) {
             return items;
         }
+        if let Some(items) = self.identifier_completion(offset) {
+            return items;
+        }
         if inside_literal_or_comment(tree, offset) {
             return Vec::new();
         }
@@ -678,6 +681,7 @@ impl Context<'_> {
                 '3',
             );
         }
+        items.extend(self.identifier_variable_items(&matches, &mut seen));
         items
     }
 
@@ -897,6 +901,9 @@ impl Context<'_> {
             }
             (range, value)
         } else {
+            if let Some(hover) = self.identifier_variable_hover(offset) {
+                return Some(hover);
+            }
             let (range, def) = self.inherited_at(offset)?;
             return Some(self.inherited_hover(range, def));
         };
@@ -1105,15 +1112,7 @@ fn expression_start(head: &str) -> Option<usize> {
 
 fn inside_literal_or_comment(tree: &crate::Tree, offset: TextSize) -> bool {
     let tokens = tree.tokens();
-    let (mut lo, mut hi) = (0, tokens.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if tokens.range(mid).end() < offset {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
+    let lo = tokens.ending_before(offset);
     if lo >= tokens.len() {
         return false;
     }

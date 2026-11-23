@@ -114,6 +114,23 @@ impl Tokens {
         &self.kinds
     }
 
+    /// Quantos tokens começam antes de `offset`, que é o índice do primeiro que começa nele ou
+    /// depois.
+    pub fn starting_before(&self, offset: TextSize) -> usize {
+        self.starts[..self.len()].partition_point(|&start| start < offset)
+    }
+
+    /// Quantos tokens terminam antes de `offset`, que é o índice do primeiro que contém `offset`
+    /// ou termina nele.
+    pub fn ending_before(&self, offset: TextSize) -> usize {
+        self.starts[1..].partition_point(|&end| end < offset)
+    }
+
+    /// Quantos tokens terminam até `offset`, que é o índice do primeiro que passa dele.
+    pub fn ending_at_or_before(&self, offset: TextSize) -> usize {
+        self.starts[1..].partition_point(|&end| end <= offset)
+    }
+
     pub fn errors(&self) -> &[LexError] {
         &self.errors
     }
@@ -646,6 +663,29 @@ fn offset(pos: usize) -> TextSize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busca_do_token_pela_posicao() {
+        // `ab` de 0 a 2, o espaço de 2 a 3 e `cd` de 3 a 5.
+        let tokens = lex("ab cd").unwrap();
+        let at = |n: u32| TextSize::new(n);
+        let todos = |offset| {
+            (
+                tokens.starting_before(offset),
+                tokens.ending_before(offset),
+                tokens.ending_at_or_before(offset),
+            )
+        };
+        assert_eq!(todos(at(0)), (0, 0, 0));
+        assert_eq!(todos(at(1)), (1, 0, 0));
+        assert_eq!(todos(at(2)), (1, 0, 1));
+        assert_eq!(todos(at(3)), (2, 1, 2));
+        assert_eq!(todos(at(5)), (3, 2, 3));
+        assert_eq!(todos(at(9)), (3, 3, 3));
+        let vazio = lex("").unwrap();
+        assert_eq!(vazio.starting_before(at(0)), 0);
+        assert_eq!(vazio.ending_before(at(0)), 0);
+    }
     use crate::SyntaxKind::String as Str;
     use crate::SyntaxKind::{EKw, GravarNlEolKw, SeKw, SenaoKw};
     use LexErrorKind::{

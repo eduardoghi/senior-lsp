@@ -1,4 +1,5 @@
-//! Diretivas em comentário que escondem diagnósticos por código.
+//! Diretivas em comentário que escondem diagnósticos por código, e a que diz em quais
+//! identificadores a regra roda (`@ senior-lsp-identificador CPR-440VLRMO01 @`).
 //!
 //! Funcionam nos comentários `@ ... @` e `/* ... */`, como o `eslint-disable` do ESLint e o
 //! `#pragma warning` do C#.
@@ -24,6 +25,8 @@ use crate::{SyntaxKind, Tree};
 pub(crate) const NEXT_LINE: &str = "senior-lsp-disable-next-line";
 pub(crate) const DISABLE: &str = "senior-lsp-disable";
 pub(crate) const ENABLE: &str = "senior-lsp-enable";
+/// Identificadores de regra em que a regra roda.
+pub(crate) const IDENTIFIER: &str = "senior-lsp-identificador";
 
 /// Diretiva mal escrita, ou `enable` sem `disable`.
 pub(crate) const BAD_DIRECTIVE: &str = "SEN072";
@@ -37,7 +40,7 @@ pub(crate) const SYNTAX: [&str; 17] = [
 ];
 
 /// Códigos que uma diretiva pode esconder, os do validador e os do servidor.
-pub(crate) const SUPPRESSIBLE: [&str; 67] = [
+pub(crate) const SUPPRESSIBLE: [&str; 69] = [
     "SEN040", "SEN041", "SEN042", "SEN043", "SEN044", "SEN045", "SEN046", "SEN047", "SEN048",
     "SEN049", "SEN050", "SEN051", "SEN052", "SEN053", "SEN054", "SEN055", "SEN060", "SEN061",
     "SEN062", "SEN063", "SEN064", "SEN065", "SEN066", "SEN067", "SEN068", "SEN069", "SEN070",
@@ -45,7 +48,7 @@ pub(crate) const SUPPRESSIBLE: [&str; 67] = [
     "SEN082", "SEN083", "SEN084", "SEN085", "SEN086", "SEN087", "SEN088", "SEN089", "SEN090",
     "SEN091", "SEN092", "SEN093", "SEN094", "SEN095", "SEN096", "SEN097", "SEN098", "SEN099",
     "SEN100", "SEN101", "SEN102", "SEN103", "SEN104", "SEN105", "SEN106", "SEN107", "SEN108",
-    "SEN109", "SEN110", "SEN111", "SEN112",
+    "SEN109", "SEN110", "SEN111", "SEN112", "SEN113", "SEN114",
 ];
 
 /// O código existe e pode ser escondido por uma diretiva. Espera o código em maiúsculas.
@@ -97,6 +100,35 @@ pub(crate) struct Problem {
 pub(crate) struct Scan {
     pub(crate) directives: Vec<Directive>,
     pub(crate) problems: Vec<Problem>,
+    /// Códigos de identificador das diretivas `senior-lsp-identificador`, em maiúsculas e sem
+    /// repetir, na ordem em que aparecem.
+    pub(crate) identifiers: Vec<Code>,
+}
+
+/// O texto cita a diretiva `senior-lsp-identificador`. Quase nenhuma regra tem a diretiva, e
+/// procurar o hífen do meio do nome custa bem menos que ler os comentários a cada edição.
+pub(crate) fn mentions_identifier(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let name = IDENTIFIER.as_bytes();
+    // O hífen depois de `senior-lsp`, na posição 10 do nome.
+    memchr::memchr_iter(b'-', bytes).any(|i| {
+        i >= 10
+            && bytes
+                .get(i - 10..i - 10 + name.len())
+                .is_some_and(|w| w.eq_ignore_ascii_case(name))
+    })
+}
+
+/// Código no formato dos identificadores de regra, como `CPR-440VLRMO01`. Não diz se ele existe,
+/// porque o catálogo só traz os identificadores conferidos.
+pub(crate) fn is_identifier_code(code: &str) -> bool {
+    let bytes = code.as_bytes();
+    // Os códigos da documentação têm de 11 a 14 caracteres, e alguns não começam com dígito
+    // depois do hífen, como GER-CONSISTCEP.
+    (11..=14).contains(&bytes.len())
+        && bytes[..3].iter().all(u8::is_ascii_alphabetic)
+        && bytes[3] == b'-'
+        && bytes[4..].iter().all(u8::is_ascii_alphanumeric)
 }
 
 /// Lê as diretivas dos comentários do arquivo, na ordem em que aparecem. Comentário sem fechamento
@@ -154,11 +186,40 @@ pub(crate) fn scan(text: &str, tree: &Tree) -> Scan {
             }
             continue;
         }
+        if name.eq_ignore_ascii_case(IDENTIFIER) {
+            let mut written = false;
+            for (code_range, item) in words.by_ref() {
+                written = true;
+                let upper = item.to_ascii_uppercase();
+                if !is_identifier_code(&upper) {
+                    scan.problems.push(Problem {
+                        range: code_range,
+                        message: format!(
+                            "{item} não é um código de identificador de regra, como CPR-440VLRMO01."
+                        ),
+                    });
+                } else if !scan.identifiers.iter().any(|c| c.name == upper) {
+                    scan.identifiers.push(Code {
+                        name: upper,
+                        range: code_range,
+                    });
+                }
+            }
+            if !written {
+                scan.problems.push(Problem {
+                    range: name_range,
+                    message: format!(
+                        "A diretiva {name} precisa de pelo menos um identificador, como CPR-440VLRMO01."
+                    ),
+                });
+            }
+            continue;
+        }
         let Some(kind) = kind else {
             scan.problems.push(Problem {
                 range: name_range,
                 message: format!(
-                    "Diretiva {name} desconhecida. Use {NEXT_LINE}, {DISABLE} ou {ENABLE}."
+                    "Diretiva {name} desconhecida. Use {NEXT_LINE}, {DISABLE}, {ENABLE} ou {IDENTIFIER}."
                 ),
             });
             continue;
@@ -426,6 +487,53 @@ pub(crate) fn filter<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texto_que_cita_a_diretiva_de_identificador() {
+        assert!(mentions_identifier("@ senior-lsp-identificador X @"));
+        assert!(mentions_identifier(
+            "x = 1;\n/* SENIOR-LSP-IDENTIFICADOR X */"
+        ));
+        assert!(!mentions_identifier(
+            "@ senior-lsp-disable SEN071 @\nx = a-b;"
+        ));
+        assert!(!mentions_identifier("lsp-identificador"));
+    }
+
+    #[test]
+    fn diretiva_de_identificador() {
+        let text = "@ senior-lsp-identificador cpr-440vlrmo01, CPR-440VLRMO01 VEN-140ALFIN01 @\n\
+                    /* SENIOR-LSP-IDENTIFICADOR 440VLRMO01 */\n@ senior-lsp-identificador @\nx = 1;";
+        let tree = crate::parse(text).unwrap();
+        let scan = scan(text, &tree);
+        // Sem repetir, na caixa do catálogo e com o lugar escrito.
+        let codigos: Vec<_> = scan
+            .identifiers
+            .iter()
+            .map(|c| (c.name.as_str(), &text[c.range]))
+            .collect();
+        assert_eq!(
+            codigos,
+            [
+                ("CPR-440VLRMO01", "cpr-440vlrmo01"),
+                ("VEN-140ALFIN01", "VEN-140ALFIN01")
+            ]
+        );
+        assert!(scan.directives.is_empty());
+        let problemas: Vec<_> = scan.problems.iter().map(|p| &text[p.range]).collect();
+        assert_eq!(problemas, ["440VLRMO01", "senior-lsp-identificador"]);
+        assert!(
+            scan.problems[1]
+                .message
+                .contains("pelo menos um identificador")
+        );
+        // Código que não está no catálogo, mas no formato, é aceito.
+        assert!(is_identifier_code("CPR-999NOVO001"));
+        assert!(is_identifier_code("GER-CONSISTCEP"));
+        assert!(!is_identifier_code("CPR440VLRMO01"));
+        assert!(!is_identifier_code("CP-440VLRMO01"));
+        assert!(!is_identifier_code("CPR-440VLR"));
+    }
 
     #[test]
     fn diretiva_da_formatacao_nao_vira_aviso() {

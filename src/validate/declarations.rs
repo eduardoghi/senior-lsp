@@ -197,13 +197,38 @@ impl<'a> Declarations<'a> {
 
     /// `Definir` do mesmo nome com outro tipo, contra a primeira definição. O mesmo tipo de novo
     /// compila.
+    ///
+    /// A variável do identificador da regra conta como definida antes de todas. O ERP só tem
+    /// variável número e alfa ali, e o compilador recusa o `definir` alfa de uma variável que o
+    /// identificador passa como número, e o contrário. O "Compilar arquivo" do editor de regras não
+    /// tem o identificador e não acusa, só a compilação de todas as regras.
     fn variables(&self, checks: &mut Vec<Check>) {
+        let identifiers = &self.scope.inherited.identifiers;
         let mut first: FxHashMap<std::string::String, VarType> = FxHashMap::default();
         for def in &self.scope.symbols.definitions {
             let DefKind::Variable(Some(ty)) = def.kind else {
                 continue;
             };
             let name = self.text(def.name);
+            // A variável que o identificador passa ora alfa, ora número, aceita os dois.
+            if let Some(variable) = identifiers.variable(name)
+                && let Some(passed) = variable.ty
+                && (passed == VarType::Alfa) != (ty == VarType::Alfa)
+            {
+                let before = if passed == VarType::Alfa {
+                    "alfa"
+                } else {
+                    "número"
+                };
+                let codes: Vec<&str> = identifiers.identifiers.iter().map(|i| i.code).collect();
+                checks.push(Check {
+                    kind: CheckKind::ConflictingDefinition,
+                    range: def.name,
+                    name: None,
+                    label: Some(format!("{name}|{before}|{}", codes.join(", "))),
+                });
+                continue;
+            }
             match first.get(&name.to_uppercase()) {
                 None => {
                     first.insert(name.to_uppercase(), ty);
@@ -635,6 +660,51 @@ mod tests {
             found("Definir Alfa a;\nDefinir Numero a;\nDefinir Data a;\na = \"x\";").len(),
             2
         );
+    }
+
+    #[test]
+    fn definir_com_outro_tipo_que_o_identificador() {
+        let checks = |text: &str, codes: &[&str]| {
+            let tree = crate::parse(text).unwrap();
+            let symbols = crate::symbols::Symbols::build(&tree, text);
+            let inherited = crate::form::Inherited::default()
+                .with_identifiers(crate::builtins::IdentifierScope::new(codes.iter().copied()));
+            crate::validate::validate(
+                &tree,
+                &symbols,
+                text,
+                crate::builtins::Context::Rule,
+                &inherited,
+            )
+            .into_iter()
+            .filter(|c| c.kind == ConflictingDefinition)
+            .map(|c| (text[c.range].to_owned(), c.label.unwrap()))
+            .collect::<Vec<_>>()
+        };
+        let ident = ["CPR-420APROC01"];
+        // O ERP passa VSCODEMP como número e VSEXIAPR como alfa.
+        assert_eq!(
+            checks("Definir Alfa VSCodEmp;\nDefinir Numero VSExiApr;\n", &ident),
+            [
+                (
+                    "VSCodEmp".to_owned(),
+                    "VSCodEmp|número|CPR-420APROC01".to_owned()
+                ),
+                (
+                    "VSExiApr".to_owned(),
+                    "VSExiApr|alfa|CPR-420APROC01".to_owned()
+                )
+            ]
+        );
+        // O mesmo tipo compila, e sem a diretiva nada se sabe da variável.
+        assert!(checks("Definir Numero VSCodEmp;\nDefinir Alfa VSExiApr;\n", &ident).is_empty());
+        assert!(checks("Definir Alfa VSCodEmp;\n", &[]).is_empty());
+        // Data contra número não foi conferido no ERP, que só tem variável número e alfa ali.
+        assert!(checks("Definir Data VSCodEmp;\n", &ident).is_empty());
+        // A variável que vem como alfa ou como número aceita os dois definir.
+        let misto = ["ZZZ-000MISTO01"];
+        assert!(checks("Definir Alfa VSMisto;\n", &misto).is_empty());
+        assert!(checks("Definir Numero VSMisto;\n", &misto).is_empty());
     }
 
     #[test]

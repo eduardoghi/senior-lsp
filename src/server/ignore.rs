@@ -87,14 +87,6 @@ impl Context<'_> {
 /// `offset` cai dentro de um token que começa antes dele.
 fn inside_token(doc: &super::documents::Document, offset: TextSize) -> bool {
     let tokens = doc.tree.tokens();
-    let (mut lo, mut hi) = (0, tokens.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if tokens.range(mid).start() < offset {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
+    let lo = tokens.starting_before(offset);
     lo > 0 && tokens.range(lo - 1).end() > offset
 }

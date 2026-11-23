@@ -142,7 +142,9 @@ fn classify(doc: &Document, node: NodeId, range: TextRange) -> Option<(Type, u32
         }
         return doc.inherited.get(name).map(|_| (Type::Function, 0));
     }
-    if builtins::system_variable(name, doc.context).is_some() {
+    if builtins::system_variable(name, doc.context).is_some()
+        || doc.inherited.identifiers.variable(name).is_some()
+    {
         return Some((Type::Variable, DEFAULT_LIBRARY));
     }
     if doc.inherited.variable(name).is_some() || doc.inherited.is_entry(name) {

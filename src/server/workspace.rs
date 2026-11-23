@@ -157,7 +157,7 @@ fn analyze_rule_file(
     let Some(text) = read(&rule.path, true) else {
         return Ok(None);
     };
-    let mut documents = Documents::default();
+    let mut documents = Documents::for_erp_version(rule.levels.erp_version());
     documents.set(uri.clone(), text, 0, rule.context)?;
     Ok(Some(analyzed(
         &documents,
@@ -213,7 +213,7 @@ fn analyze_model(
             continue;
         };
         let path = &file.path;
-        let mut documents = Documents::default();
+        let mut documents = Documents::for_erp_version(file.levels.erp_version());
         if is_report_rule(uri) {
             let Some(text) = read(path, true) else {
                 continue;
