@@ -609,6 +609,10 @@ fn format_off_lines(text: &str, tree: &Tree) -> rustc_hash::FxHashSet<usize> {
 }
 
 /// Como o [`format_off_lines`], só com as linhas até `until`.
+/// Diretivas que desligam e religam a formatação de um trecho, sozinhas no comentário.
+pub(crate) const FORMAT_OFF: &str = "senior-lsp-format-off";
+pub(crate) const FORMAT_ON: &str = "senior-lsp-format-on";
+
 fn format_off_lines_until(
     text: &str,
     tree: &Tree,
@@ -636,9 +640,9 @@ fn format_off_lines_until(
             _ => return None,
         };
         let inner = inner.trim();
-        if inner.eq_ignore_ascii_case("senior-lsp-format-off") {
+        if inner.eq_ignore_ascii_case(FORMAT_OFF) {
             Some(false)
-        } else if inner.eq_ignore_ascii_case("senior-lsp-format-on") {
+        } else if inner.eq_ignore_ascii_case(FORMAT_ON) {
             Some(true)
         } else {
             None

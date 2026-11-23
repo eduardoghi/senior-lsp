@@ -165,7 +165,7 @@ Mensagem(Retorna, aMsg);
 
 Uma diretiva que não serve para nada vira aviso no próprio comentário.
 
-- SEN072 quando a diretiva não tem código, tem um código que não existe ou que não se pode esconder (erro de sintaxe, SEN072 e SEN073), tem um nome desconhecido (`senior-lsp-` seguido de outra palavra) ou quando um `enable` não tem o `disable` do código antes.
+- SEN072 quando a diretiva não tem código, tem um código que não existe ou que não se pode esconder (erro de sintaxe, SEN072 e SEN073), tem um nome desconhecido (`senior-lsp-` seguido de outra palavra), quando um `enable` não tem o `disable` do código antes ou quando `senior-lsp-format-off` e `senior-lsp-format-on` vêm com mais alguma palavra no comentário, o que faz a formatação ignorá-las.
 - SEN073 quando a diretiva não escondeu nenhum diagnóstico do código citado, como o `@ts-expect-error` do TypeScript e o `#[expect]` do Rust. Numa lista com vários códigos, só os que não esconderam nada são marcados. Um `disable` de um código que já estava desligado por outro `disable` também sai como SEN073. Quando o código está em `off` no `senior-lsp.json`, a diretiva continua valendo como usada, porque o diagnóstico existia antes da configuração.
 
 O SEN072 e o SEN073 não se escondem por diretiva, mas mudam de nível no [`senior-lsp.json`](configuracao.md#arquivo-de-configuração).

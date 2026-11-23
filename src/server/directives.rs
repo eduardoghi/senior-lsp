@@ -139,6 +139,21 @@ pub(crate) fn scan(text: &str, tree: &Tree) -> Scan {
         .into_iter()
         .find(|(n, _)| name.eq_ignore_ascii_case(n))
         .map(|(_, k)| k);
+        // As diretivas da formatação são lidas pelo formatador, e aqui só não viram aviso. Elas
+        // valem sozinhas no comentário, então uma palavra a mais faz o formatador ignorá-las.
+        if name.eq_ignore_ascii_case(crate::format::FORMAT_OFF)
+            || name.eq_ignore_ascii_case(crate::format::FORMAT_ON)
+        {
+            if let Some((extra, _)) = words.next() {
+                scan.problems.push(Problem {
+                    range: extra,
+                    message: format!(
+                        "A diretiva {name} vale sozinha no comentário, sem mais nada."
+                    ),
+                });
+            }
+            continue;
+        }
         let Some(kind) = kind else {
             scan.problems.push(Problem {
                 range: name_range,
@@ -411,6 +426,23 @@ pub(crate) fn filter<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diretiva_da_formatacao_nao_vira_aviso() {
+        let problemas = |text: &str| {
+            let tree = crate::parse(text).unwrap();
+            let scan = scan(text, &tree);
+            assert!(scan.directives.is_empty());
+            scan.problems
+                .into_iter()
+                .map(|p| text[p.range].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            problemas("@ senior-lsp-format-off @\nx = 1;\n/* SENIOR-LSP-FORMAT-ON */\n").is_empty()
+        );
+        assert_eq!(problemas("@ senior-lsp-format-off agora @\n"), ["agora"]);
+    }
 
     /// Código e linha inicial de cada diagnóstico fictício, que o `filter` recebe pela chave.
     type Item = (&'static str, u32);
