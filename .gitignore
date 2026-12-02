@@ -1,2 +1,4 @@
 /target
 /mutants.out*
+/plugin/serena/*.egg-info/
+/plugin/serena/**/__pycache__/

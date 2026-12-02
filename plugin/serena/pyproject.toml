@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "senior-lsp-serena"
+version = "0.1.0"
+description = "Adaptador do senior-lsp para o Serena"
+requires-python = ">=3.13"
+dependencies = ["serena-agent==2.1.0"]
+
+[project.entry-points."solidlsp.language_server_registration"]
+senior = "senior_lsp_serena:register"
+
+[tool.setuptools]
+py-modules = ["senior_lsp_serena"]

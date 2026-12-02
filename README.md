@@ -68,6 +68,12 @@ claude plugin install senior-lsp@senior-lsp
 Numa sessão aberta, `/reload-plugins --force` carrega o plugin. Com ele, o Claude recebe os
 diagnósticos da regra enquanto edita.
 
+### Codex
+
+O Codex usa o `senior-lsp` por meio do [Serena](https://github.com/oraios/serena). O adaptador
+permite consultar diagnósticos, símbolos e referências nas regras do ERP. Veja como instalar
+e configurar em [Codex com Serena](docs/editores.md#codex-com-serena).
+
 ### Outros editores
 
 O servidor conversa pelo stdin e stdout, como qualquer servidor LSP. Os

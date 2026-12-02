@@ -1,6 +1,6 @@
 # Editores
 
-A instalação no VS Code e no Claude Code está no [README](../README.md#instalar).
+A instalação no VS Code, no Claude Code e no Codex está no [README](../README.md#instalar).
 
 ## VS Code
 
@@ -66,6 +66,50 @@ claude plugin install senior-lsp@senior-lsp
 
 O Claude Code lê o plugin direto desta pasta, então depois de um `cargo build --release` basta
 recarregar.
+
+## Codex com Serena
+
+O adaptador fica em `plugin/serena` e registra o servidor `senior` no Serena 2.1.0. Na raiz do
+clone do `senior-lsp`, compile o binário e instale o adaptador junto com o Serena usando o `uv`.
+
+```sh
+cargo build --release --locked
+uv tool install -p 3.13 --reinstall --with-editable ./plugin/serena 'serena-agent==2.1.0'
+```
+
+Se o Serena ainda não estiver registrado no Codex, rode `serena setup codex`. No
+`~/.codex/config.toml`, adicione as variáveis à configuração do MCP `serena`. Use o caminho
+absoluto do executável gerado pelo Cargo. No Windows, o nome termina em `.exe`. Se o executável
+já estiver no `PATH` do Codex, `SENIOR_LSP_BIN` pode ficar de fora.
+
+```toml
+[mcp_servers.serena.env]
+SENIOR_LSP_BIN = "/caminho/do/clone/senior-lsp/target/release/senior-lsp"
+SENIOR_LSP_TBS_PRODUCAO = "/caminho/do/sapiens.tbs"
+SENIOR_LSP_TBS_TESTE = "/caminho/do/sapiens-teste.tbs"
+```
+
+As variáveis dos dicionários são opcionais. Configure as que você usa para habilitar a conferência
+de tabelas e campos do ERP.
+
+Na pasta que contém as regras que você quer analisar, crie o projeto do Serena.
+
+```sh
+serena project create --language senior .
+```
+
+Se a pasta já tiver `.serena/project.yml`, acrescente `senior` à lista `language_servers`.
+O adaptador reconhece `Rule.txt` pelo nome e, dentro de `Modelos`, os JSON e as regras de
+relatório separadas em `regras/*.txt`.
+
+Reinicie o Codex e abra uma sessão na pasta das regras. Para testar, peça ao Codex para usar
+o Serena e listar os símbolos e diagnósticos de um `Rule.txt` da pasta. Os diagnósticos
+são consultados sob demanda na conversa.
+
+No Serena 2.1.0, `serena project health-check` só seleciona arquivos com mais de 1.000 bytes.
+Se aparecer `No analyzable files found` em um projeto de regras curtas, teste um arquivo
+diretamente com `serena project index-file caminho/Rule.txt`. Para rodar esse comando fora do
+Codex, deixe o binário no `PATH` do terminal ou defina `SENIOR_LSP_BIN` no ambiente do terminal.
 
 ## Kate
 
