@@ -617,7 +617,11 @@ fn identifier_variables(
             if spec.user_fields && !field.name.to_ascii_uppercase().starts_with("USU_") {
                 continue;
             }
-            if spec.without.iter().any(|f| f.eq_ignore_ascii_case(&field.name)) {
+            if spec
+                .without
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(&field.name))
+            {
                 continue;
             }
             let renamed = spec
@@ -668,8 +672,8 @@ fn parse_identifier_variable_table(line: &'static str) -> IdentifierVariableTabl
             "usu" => user_fields = true,
             "sufixo" => suffix = parts.next().expect("sufixo sem o texto"),
             "retorna" => {
-                let list =
-                    parts.next_if(|p| !matches!(*p, "renomeia" | "tipo" | "usu" | "sufixo" | "sem"));
+                let list = parts
+                    .next_if(|p| !matches!(*p, "renomeia" | "tipo" | "usu" | "sufixo" | "sem"));
                 returns_except = Some(list.map_or_else(Vec::new, |f| f.split(';').collect()));
             }
             "tipo" => {
@@ -1095,7 +1099,11 @@ mod tests {
                 .into_iter()
                 .map(|v| v.name.into_owned())
                 .collect();
-        assert!(!sem_codigo.iter().any(|n| n == "VSCodigo" || n == "VSCodCli"));
+        assert!(
+            !sem_codigo
+                .iter()
+                .any(|n| n == "VSCodigo" || n == "VSCodCli")
+        );
         assert!(sem_codigo.iter().any(|n| n == "VSUsuCad"));
         // Com outro identificador sem a tabela, só ficam as variáveis comuns.
         let mut dois = IdentifierScope::new(["GER-085CADAS01", "GER-085CLICA01"]);
