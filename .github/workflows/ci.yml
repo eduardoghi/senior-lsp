@@ -55,8 +55,45 @@ jobs:
         with:
           tool: cargo-mutants
       # O código 3 é mutante que estourou o tempo, como um laço sem fim. O teste não passou, então
-      # o mutante foi pego. Os equivalentes ficam no .cargo/mutants.toml.
-      - run: cargo mutants --no-shuffle --in-diff changes.diff -j 2 || [ $? -eq 3 ]
+      # o mutante foi pego. Mas o 3 tem precedência sobre o 2, o de mutante que sobreviveu, e por
+      # isso os sobreviventes são conferidos no relatório. Qualquer outro código (baseline que
+      # falha, erro da ferramenta) falha o job. Os equivalentes ficam no .cargo/mutants.toml.
+      - name: Mutantes
+        run: |
+          status=0
+          cargo mutants --no-shuffle --in-diff changes.diff -j 2 || status=$?
+          case "$status" in
+            0 | 3) ;;
+            *) exit "$status" ;;
+          esac
+          # Sem código Rust no diff a ferramenta não grava relatório, e sem mutante nas linhas
+          # alteradas grava só a lista vazia. A falta do relatório só vale com a lista de mutantes
+          # do diff vazia.
+          if [ "$status" -eq 0 ] && [ ! -e mutants.out ]; then
+            listed=$(cargo mutants --no-shuffle --in-diff changes.diff --list)
+            if [ -n "$listed" ]; then
+              echo "O cargo mutants saiu sem relatório, mas o diff tem mutantes:"
+              echo "$listed"
+              exit 1
+            fi
+            echo "Nenhum mutante nas linhas alteradas."
+            exit 0
+          fi
+          if [ "$status" -eq 0 ] && jq -e 'length == 0' mutants.out/mutants.json > /dev/null 2>&1; then
+            echo "Nenhum mutante nas linhas alteradas."
+            exit 0
+          fi
+          # O relatório precisa estar terminado e com todo mutante da lista classificado.
+          jq -e --slurpfile listed mutants.out/mutants.json '
+            .end_time != null
+            and .total_mutants == ($listed[0] | length)
+            and .total_mutants == .caught + .missed + .timeout + .unviable + .success
+            and .success == 0' mutants.out/outcomes.json
+          if [ "$(jq .missed mutants.out/outcomes.json)" -ne 0 ] || [ -s mutants.out/missed.txt ]; then
+            echo "Mutantes que sobreviveram:"
+            cat mutants.out/missed.txt
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
