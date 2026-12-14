@@ -30,7 +30,7 @@ jobs:
       TARGET: ${{ matrix.target }}
       EXT: ${{ matrix.ext }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Confere a tag com o Cargo.toml
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
@@ -44,7 +44,7 @@ jobs:
           name="senior-lsp-$TARGET$EXT"
           cp "target/$TARGET/release/senior-lsp$EXT" "dist/$name"
           (cd dist && sha256sum "$name" > "$name.sha256")
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: dist/*
@@ -57,12 +57,12 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Gera o pacote da extensão do VS Code
