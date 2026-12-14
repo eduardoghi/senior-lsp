@@ -41,16 +41,23 @@ if [ ! -x "$binary" ]; then
     url="https://github.com/$REPO/releases/download/v$VERSION/senior-lsp-$target$ext"
     tmp=$(mktemp "$data/download.XXXXXX")
     trap 'rm -f "$tmp" "$tmp.sha256"' EXIT
+    # O Claude Code desiste do servidor que não responde em 60 s (startupTimeout do .lsp.json), e
+    # os limites deixam o download falhar com mensagem antes disso. O --timeout do wget vale para
+    # cada espera sem dados, e um servidor que manda pouco de cada vez passaria dele, então o
+    # pedido inteiro fica dentro do timeout.
     fetch() {
         if command -v curl >/dev/null 2>&1; then
-            curl -fsSL -o "$2" "$1"
+            curl -fsSL --connect-timeout 10 --max-time "$3" -o "$2" "$1"
         else
-            wget -q -O "$2" "$1"
-        fi
+            timeout "$3" wget -q --timeout=10 --tries=1 -O "$2" "$1"
+        fi || {
+            echo "senior-lsp: não foi possível baixar $1, com limite de $3 segundos." >&2
+            exit 1
+        }
     }
     echo "senior-lsp: baixando $url" >&2
-    fetch "$url" "$tmp"
-    fetch "$url.sha256" "$tmp.sha256"
+    fetch "$url" "$tmp" 40
+    fetch "$url.sha256" "$tmp.sha256" 10
     expected=$(cut -d ' ' -f 1 "$tmp.sha256")
     actual=$(sha256sum "$tmp" | cut -d ' ' -f 1)
     if [ "$expected" != "$actual" ]; then
@@ -58,9 +65,13 @@ if [ ! -x "$binary" ]; then
         exit 1
     fi
     chmod +x "$tmp"
-    mv "$tmp" "$binary"
+    # Outra sessão pode ter publicado o mesmo binário, e no Windows o mv não troca o que está em uso.
+    mv "$tmp" "$binary" 2>/dev/null || [ -x "$binary" ] || {
+        echo "senior-lsp: não foi possível gravar $binary." >&2
+        exit 1
+    }
     # O exec abaixo troca o processo e o trap não roda, então a limpeza é aqui.
-    rm -f "$tmp.sha256"
+    rm -f "$tmp" "$tmp.sha256"
     trap - EXIT
 fi
 
