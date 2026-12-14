@@ -6,11 +6,13 @@ on:
   push:
     tags: ['v*']
 
-permissions:
-  contents: write
+# Cada job pede só o que usa.
+permissions: {}
 
 jobs:
   build:
+    permissions:
+      contents: read
     strategy:
       matrix:
         include:
