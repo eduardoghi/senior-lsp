@@ -36,9 +36,7 @@ jobs:
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
           test "$GITHUB_REF_NAME" = "v$version"
       - run: rustup target add "$TARGET"
-      # Os testes rodam no Linux, como no CI.
-      - if: runner.os == 'Linux'
-        run: cargo test --locked
+      - run: cargo test --locked
       - run: cargo build --release --locked --target "$TARGET"
       - name: Separa o binário e o SHA-256
         run: |

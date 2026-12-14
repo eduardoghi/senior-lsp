@@ -16,6 +16,14 @@ jobs:
       - run: cargo test --locked
       - run: shellcheck plugin/claude-code/server/senior-lsp
 
+  # O release também publica o binário de Windows, onde os caminhos e as URIs têm outra forma.
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --locked
+
   # Mutantes só nas linhas que mudaram, as do PR contra a branch base ou as do push ao main. Um
   # mutante que sobrevive é código que os testes não conferem, e o relatório completo fica no
   # artefato mutants.out.
