@@ -146,6 +146,29 @@ struct Analyzed {
     diagnostics: Option<Vec<lsp_types::Diagnostic>>,
 }
 
+/// Arquivo que deu pânico ou erro na análise e ficou de fora, com a mensagem para o log.
+struct Failed {
+    path: PathBuf,
+    uri: Option<Uri>,
+    message: String,
+}
+
+/// O que a análise de um arquivo dá. `Ok(None)` quando ele está aberto ou não pôde ser lido.
+type FileOutcome = std::result::Result<Option<Analyzed>, String>;
+
+/// Roda a análise de um arquivo segurando o pânico e o erro dela, para um arquivo que o servidor não
+/// entende não parar a análise dos outros.
+fn isolated<T>(analyze: impl FnOnce() -> Result<T>) -> std::result::Result<T, String> {
+    match std::panic::catch_unwind(AssertUnwindSafe(analyze)) {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(panic) => Err(format!(
+            "erro interno do senior-lsp: {}",
+            super::panic_message(&*panic)
+        )),
+    }
+}
+
 /// Analisa uma regra do disco. `None` quando ela está aberta ou não pôde ser lida.
 fn analyze_rule_file(
     rule: &RuleFile,
@@ -157,6 +180,10 @@ fn analyze_rule_file(
     let Some(text) = read(&rule.path, true) else {
         return Ok(None);
     };
+    #[cfg(test)]
+    if text.contains(super::tests::PANIC) {
+        panic!("pânico de teste");
+    }
     let mut documents = Documents::for_erp_version(rule.levels.erp_version());
     documents.set(uri.clone(), text, 0, rule.context)?;
     Ok(Some(analyzed(
@@ -194,75 +221,127 @@ fn analyzed(
     }
 }
 
-/// Os JSON e as regras separadas de um modelo, com o modelo montado uma vez.
+/// Um JSON ou uma regra separada de um modelo já montado.
+fn analyze_model_file(
+    file: &ModelFile,
+    uri: &Uri,
+    model: &crate::report::Model,
+    inherited: &std::sync::Arc<crate::form::Inherited>,
+    encoding: crate::line_index::ColumnEncoding,
+) -> Result<Option<Analyzed>> {
+    let path = &file.path;
+    let mut documents = Documents::for_erp_version(file.levels.erp_version());
+    if is_report_rule(uri) {
+        let Some(text) = read(path, true) else {
+            return Ok(None);
+        };
+        let context = crate::builtins::Context::Report;
+        documents.set_with(uri.clone(), text, 0, context, inherited.clone())?;
+    } else {
+        // O modelo já leu e decodificou todos os JSON da pasta.
+        let known = model.texts.iter().find(|(p, _)| p == path);
+        let Some(json) = known
+            .map(|(_, text)| text.clone())
+            .or_else(|| read(path, false).map(Into::into))
+        else {
+            return Ok(None);
+        };
+        documents.set_report_in(uri.clone(), json, 0, model, inherited.clone())?;
+    }
+    Ok(Some(analyzed(
+        &documents,
+        uri,
+        path,
+        &file.levels,
+        encoding,
+    )))
+}
+
+/// Os JSON e as regras separadas de um modelo, com o modelo montado uma vez. Se o modelo não
+/// puder ser montado, todos os arquivos dele ficam de fora.
 fn analyze_model(
     files: &[ModelFile],
     encoding: crate::line_index::ColumnEncoding,
     results: &mut Vec<Analyzed>,
-) -> Result<()> {
+    failed: &mut Vec<Failed>,
+) {
     let Some(first) = files.first() else {
-        return Ok(());
+        return;
     };
-    let Some(first_json) = read(&first.path, false) else {
-        return Ok(());
+    let built = isolated(|| {
+        Ok(read(&first.path, false).map(|json| {
+            #[cfg(test)]
+            if json.contains(super::tests::PANIC) {
+                panic!("pânico de teste");
+            }
+            let model = crate::report::model_uncached(&first.path, &json);
+            let inherited = super::documents::model_inherited(&model);
+            (model, inherited)
+        }))
+    });
+    let (model, inherited) = match built {
+        Ok(Some(built)) => built,
+        Ok(None) => return,
+        Err(message) => {
+            for file in files.iter().filter(|f| f.uri.is_some() && !f.open) {
+                failed.push(Failed {
+                    path: file.path.clone(),
+                    uri: file.uri.clone(),
+                    message: message.clone(),
+                });
+            }
+            return;
+        }
     };
-    let model = crate::report::model_uncached(&first.path, &first_json);
-    let inherited = super::documents::model_inherited(&model);
     for file in files {
         let Some(uri) = file.uri.as_ref().filter(|_| !file.open) else {
             continue;
         };
-        let path = &file.path;
-        let mut documents = Documents::for_erp_version(file.levels.erp_version());
-        if is_report_rule(uri) {
-            let Some(text) = read(path, true) else {
-                continue;
-            };
-            let context = crate::builtins::Context::Report;
-            documents.set_with(uri.clone(), text, 0, context, inherited.clone())?;
-        } else {
-            // O modelo já leu e decodificou todos os JSON da pasta.
-            let known = model.texts.iter().find(|(p, _)| p == path);
-            let Some(json) = known
-                .map(|(_, text)| text.clone())
-                .or_else(|| read(path, false).map(Into::into))
-            else {
-                continue;
-            };
-            documents.set_report_in(uri.clone(), json, 0, &model, inherited.clone())?;
-        }
-        results.push(analyzed(&documents, uri, path, &file.levels, encoding));
+        let outcome = isolated(|| analyze_model_file(file, uri, &model, &inherited, encoding));
+        collect_outcome(outcome, &file.path, Some(uri), results, failed);
     }
-    Ok(())
 }
 
-/// Analisa os arquivos do trabalho e junta os resultados em `results`. Num erro, ficam os dos
-/// arquivos anteriores, que a versão serial já tinha publicado.
+/// Guarda o resultado de um arquivo em `results`, ou a falha dele em `failed`.
+fn collect_outcome(
+    outcome: FileOutcome,
+    path: &Path,
+    uri: Option<&Uri>,
+    results: &mut Vec<Analyzed>,
+    failed: &mut Vec<Failed>,
+) {
+    match outcome {
+        Ok(analyzed) => results.extend(analyzed),
+        Err(message) => failed.push(Failed {
+            path: path.to_path_buf(),
+            uri: uri.cloned(),
+            message,
+        }),
+    }
+}
+
+/// Analisa os arquivos do trabalho. O arquivo que dá pânico ou erro vai para a lista de falhas, e
+/// os outros seguem.
 fn analyze_work(
     work: &Work,
     encoding: crate::line_index::ColumnEncoding,
-    results: &mut Vec<Analyzed>,
-) -> Result<()> {
+) -> (Vec<Analyzed>, Vec<Failed>) {
+    let (mut results, mut failed) = (Vec::new(), Vec::new());
     match work {
         Work::Rules(rules) => {
             for rule in rules {
-                results.extend(analyze_rule_file(rule, encoding)?);
+                let outcome = isolated(|| analyze_rule_file(rule, encoding));
+                let uri = rule.uri.as_ref();
+                collect_outcome(outcome, &rule.path, uri, &mut results, &mut failed);
             }
-            Ok(())
         }
-        Work::Model(files) => analyze_model(files, encoding, results),
+        Work::Model(files) => analyze_model(files, encoding, &mut results, &mut failed),
     }
-}
-
-/// Como um trabalho terminou antes do fim.
-enum Failure {
-    Error(Box<dyn std::error::Error + Send + Sync>),
-    /// O pânico, para ser relançado na thread principal.
-    Panic(Box<dyn std::any::Any + Send>),
+    (results, failed)
 }
 
 /// O que uma thread devolve de um trabalho, pelo índice dele.
-type Finished = (usize, Vec<Analyzed>, Option<Failure>);
+type Finished = (usize, Vec<Analyzed>, Vec<Failed>);
 
 /// Devolve ao sistema a memória livre dos heaps que o malloc do glibc criou para as threads da
 /// análise. Eles continuam com as páginas dos documentos já soltos depois que as threads terminam,
@@ -305,32 +384,19 @@ impl Server<'_> {
         let encoding = self.encoding;
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
         let next = std::sync::atomic::AtomicUsize::new(0);
-        // Um erro ou um pânico para a análise como antes, quando era serial. Os trabalhos são
-        // pegos em ordem, então os anteriores ao que falhou já estão com alguma thread.
-        let stop = std::sync::atomic::AtomicBool::new(false);
         let outcome = std::thread::scope(|scope| -> Result<()> {
             let (sender, receiver) = std::sync::mpsc::channel();
-            let (work, next, stop) = (&work, &next, &stop);
+            let (work, next) = (&work, &next);
             let worker = move |sender: std::sync::mpsc::Sender<_>| {
                 use std::sync::atomic::Ordering::Relaxed;
-                while !stop.load(Relaxed) {
+                loop {
                     let i = next.fetch_add(1, Relaxed);
                     let Some(item) = work.get(i) else {
                         return;
                     };
-                    let mut results = Vec::new();
-                    let analyze = || analyze_work(item, encoding, &mut results);
-                    let failure = match std::panic::catch_unwind(AssertUnwindSafe(analyze)) {
-                        Ok(Ok(())) => None,
-                        Ok(Err(error)) => Some(Failure::Error(error)),
-                        Err(panic) => Some(Failure::Panic(panic)),
-                    };
-                    let failed = failure.is_some();
-                    if failed {
-                        stop.store(true, Relaxed);
-                    }
-                    let finished: Finished = (i, results, failure);
-                    if sender.send(finished).is_err() || failed {
+                    let (results, failed) = analyze_work(item, encoding);
+                    let finished: Finished = (i, results, failed);
+                    if sender.send(finished).is_err() {
                         return;
                     }
                 }
@@ -379,16 +445,14 @@ impl Server<'_> {
     ) -> Result<()> {
         let mut waiting = std::collections::BTreeMap::new();
         let mut turn = 0;
-        for (i, results, failure) in receiver {
-            waiting.insert(i, (results, failure));
-            while let Some((results, failure)) = waiting.remove(&turn) {
+        for (i, results, failed) in receiver {
+            waiting.insert(i, (results, failed));
+            while let Some((results, failed)) = waiting.remove(&turn) {
                 for analyzed in results {
                     self.apply(analyzed, false)?;
                 }
-                match failure {
-                    None => {}
-                    Some(Failure::Error(error)) => return Err(error),
-                    Some(Failure::Panic(panic)) => std::panic::resume_unwind(panic),
+                for failed in failed {
+                    self.skip(failed)?;
                 }
                 if let Some(p) = progress {
                     p.step(work[turn].files())?;
@@ -475,9 +539,45 @@ impl Server<'_> {
         Ok(())
     }
 
-    /// Regra lida do disco. `publish_empty` publica também a lista vazia, para limpar o que o
-    /// editor mostrava antes.
-    fn analyze_rule(&mut self, path: &Path, uri: &Uri, publish_empty: bool) -> Result<()> {
+    /// Arquivo que ficou de fora da análise. As definições e os diagnósticos de uma análise
+    /// anterior dele não valem mais e saem, e a falha vai para o log do editor.
+    fn skip(&mut self, failed: Failed) -> Result<()> {
+        self.index.remove(&failed.path);
+        if let Some(uri) = failed.uri
+            && self.published.borrow().contains(&uri)
+        {
+            self.send_diagnostics(uri, Vec::new(), None)?;
+        }
+        let message = format!(
+            "senior-lsp: {} ficou fora da análise da pasta ({}).",
+            failed.path.display(),
+            failed.message
+        );
+        eprintln!("{message}");
+        let params = lsp_types::LogMessageParams {
+            typ: lsp_types::MessageType::WARNING,
+            message,
+        };
+        self.out.notify("window/logMessage", &params)
+    }
+
+    /// Publica o resultado de um arquivo do disco analisado fora das threads, ou tira ele da
+    /// análise com o [`Server::skip`].
+    fn settle(&mut self, outcome: FileOutcome, path: &Path, uri: &Uri) -> Result<()> {
+        match outcome {
+            Ok(Some(analyzed)) => self.apply(analyzed, true),
+            Ok(None) => Ok(()),
+            Err(message) => self.skip(Failed {
+                path: path.to_path_buf(),
+                uri: Some(uri.clone()),
+                message,
+            }),
+        }
+    }
+
+    /// Regra lida do disco, publicando também a lista vazia, para limpar o que o editor mostrava
+    /// antes.
+    fn analyze_rule(&mut self, path: &Path, uri: &Uri) -> Result<()> {
         let rule = RuleFile {
             path: path.to_path_buf(),
             uri: Some(uri.clone()),
@@ -485,10 +585,8 @@ impl Server<'_> {
             levels: self.levels_of(uri),
             open: self.documents.get(uri).is_some(),
         };
-        match analyze_rule_file(&rule, self.encoding)? {
-            Some(analyzed) => self.apply(analyzed, publish_empty),
-            None => Ok(()),
-        }
+        let outcome = isolated(|| analyze_rule_file(&rule, self.encoding));
+        self.settle(outcome, path, uri)
     }
 
     /// Analisa o arquivo como está no disco e publica, a não ser que ele esteja aberto, quando
@@ -501,18 +599,24 @@ impl Server<'_> {
             return Ok(());
         }
         if is_report(&uri) {
-            let Some(json) = read(path, false) else {
-                return Ok(());
-            };
-            let mut documents = Documents::default();
-            documents.set_report(uri.clone(), json, 0)?;
             let levels = self.levels_of(&uri);
-            self.apply(
-                analyzed(&documents, &uri, path, &levels, self.encoding),
-                true,
-            )
+            let outcome = isolated(|| {
+                let Some(json) = read(path, false) else {
+                    return Ok(None);
+                };
+                let mut documents = Documents::default();
+                documents.set_report(uri.clone(), json, 0)?;
+                Ok(Some(analyzed(
+                    &documents,
+                    &uri,
+                    path,
+                    &levels,
+                    self.encoding,
+                )))
+            });
+            self.settle(outcome, path, &uri)
         } else if is_rule(&uri) || is_report_rule(&uri) {
-            self.analyze_rule(path, &uri, true)
+            self.analyze_rule(path, &uri)
         } else {
             Ok(())
         }

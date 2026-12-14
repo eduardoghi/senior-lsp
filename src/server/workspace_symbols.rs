@@ -288,12 +288,21 @@ impl Server<'_> {
             self.index.remove(path);
             return;
         };
-        let Ok(tree) = crate::parse(&text) else {
+        // Um arquivo que dá pânico fica fora do índice, sem parar a leitura dos outros nem o
+        // aviso de arquivos que pediu esta.
+        let built = std::panic::catch_unwind(|| {
+            #[cfg(test)]
+            if text.contains(super::tests::PANIC) {
+                panic!("pânico de teste");
+            }
+            let tree = crate::parse(&text).ok()?;
+            let symbols = Symbols::build(&tree, &text);
+            Some((symbols, LineIndex::new(&text)))
+        });
+        let Ok(Some((symbols, index))) = built else {
             self.index.remove(path);
             return;
         };
-        let symbols = Symbols::build(&tree, &text);
-        let index = LineIndex::new(&text);
         self.index
             .insert(path, &text, &symbols, &index, self.encoding);
     }

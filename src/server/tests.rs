@@ -2339,6 +2339,128 @@ fn analisa_a_pasta_inteira_quando_ligado() {
 }
 
 #[test]
+fn panico_num_arquivo_da_pasta_nao_para_a_analise() {
+    let base = std::env::temp_dir().join(format!("senior-lsp-pasta-panico-{}", std::process::id()));
+    let rule = |name: &str| base.join(format!("regras/{name}.LSP/Rule.txt"));
+    let (um, dois, tres) = (rule("R1"), rule("R2"), rule("R3"));
+    for path in [&um, &dois, &tres] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    // A regra com a marca de teste dá pânico na análise, as outras têm um erro cada.
+    let panico = format!("definir numero nDois;\n@ {PANIC} @\nx = ;");
+    std::fs::write(&um, "definir numero nUm;\nx = ;").unwrap();
+    std::fs::write(&dois, &panico).unwrap();
+    std::fs::write(&tres, "definir numero nTres;\nx = ;").unwrap();
+    let folder = crate::form::uri_from_path(&base);
+    let uri = |path: &std::path::Path| crate::form::uri_from_path(path);
+
+    // O servidor sobe, publica as outras e avisa no log do editor da que ficou de fora.
+    let options =
+        json!({ "analisar_pasta": true, "workspaceFolders": [{ "uri": folder, "name": "x" }] });
+    let (mut editor, _) = Editor::start_with(None, options);
+    let mut published = Vec::new();
+    let mut logs = Vec::new();
+    while published.len() < 2 || logs.is_empty() {
+        match editor.recv() {
+            Message::Notification(n) if n.method == PublishDiagnostics::METHOD => {
+                let p: PublishDiagnosticsParams = serde_json::from_value(n.params).unwrap();
+                assert!(!p.diagnostics.is_empty());
+                published.push(p.uri.as_str().to_owned());
+            }
+            Message::Notification(n) if n.method == "window/logMessage" => {
+                logs.push(n.params["message"].as_str().unwrap().to_owned());
+            }
+            _ => {}
+        }
+    }
+    editor.quiet();
+    published.sort();
+    assert_eq!(published, [uri(&um), uri(&tres)]);
+    assert_eq!(logs.len(), 1);
+    // O caminho como o servidor escreve, com as barras do sistema.
+    let caminho = crate::form::path_from_uri(&uri(&dois)).unwrap();
+    assert!(logs[0].contains(&caminho.display().to_string()), "{logs:?}");
+    assert!(logs[0].contains("pânico de teste"), "{logs:?}");
+    let names = |editor: &mut Editor| {
+        let mut names: Vec<_> = workspace_symbols(editor, "n")
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&mut editor), ["nTres", "nUm"]);
+
+    // A regra passa a ser entendida, e os erros e as definições dela entram.
+    std::fs::write(&dois, "definir numero nDois;\nx = ;").unwrap();
+    let changed = json!({ "changes": [{ "uri": uri(&dois), "type": 2 }] });
+    editor.notify(
+        lsp_types::notification::DidChangeWatchedFiles::METHOD,
+        changed.clone(),
+    );
+    let d = editor.diagnostics();
+    assert_eq!(d.uri.as_str(), uri(&dois));
+    assert!(!d.diagnostics.is_empty());
+    assert_eq!(names(&mut editor), ["nDois", "nTres", "nUm"]);
+
+    // Volta a dar pânico. Os erros e as definições de antes não valem mais e saem.
+    std::fs::write(&dois, &panico).unwrap();
+    editor.notify(
+        lsp_types::notification::DidChangeWatchedFiles::METHOD,
+        changed,
+    );
+    let d = editor.diagnostics();
+    assert_eq!(d.uri.as_str(), uri(&dois));
+    assert!(d.diagnostics.is_empty());
+    let log = loop {
+        if let Message::Notification(n) = editor.recv()
+            && n.method == "window/logMessage"
+        {
+            break n.params["message"].as_str().unwrap().to_owned();
+        }
+    };
+    assert!(log.contains("pânico de teste"), "{log}");
+    assert_eq!(names(&mut editor), ["nTres", "nUm"]);
+    editor.stop();
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn panico_ao_ler_as_definicoes_nao_para_a_busca_de_simbolos() {
+    let base =
+        std::env::temp_dir().join(format!("senior-lsp-simbolos-panico-{}", std::process::id()));
+    let (um, dois) = (
+        base.join("regras/R1.LSP/Rule.txt"),
+        base.join("regras/R2.LSP/Rule.txt"),
+    );
+    for path in [&um, &dois] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    std::fs::write(&um, "definir numero nUm;").unwrap();
+    std::fs::write(&dois, format!("definir numero nDois;\n@ {PANIC} @")).unwrap();
+    let folder = crate::form::uri_from_path(&base);
+    let options = json!({ "workspaceFolders": [{ "uri": folder, "name": "x" }] });
+    let (mut editor, _) = Editor::start_with(None, options);
+    let names = |editor: &mut Editor| -> Vec<String> {
+        workspace_symbols(editor, "n")
+            .into_iter()
+            .map(|s| s.0)
+            .collect()
+    };
+    assert_eq!(names(&mut editor), ["nUm"]);
+    // O pânico da primeira mudança não impede a leitura da segunda.
+    std::fs::write(&um, "definir numero nUmNovo;").unwrap();
+    let changes = [&dois, &um].map(|p| json!({ "uri": crate::form::uri_from_path(p), "type": 2 }));
+    editor.notify(
+        lsp_types::notification::DidChangeWatchedFiles::METHOD,
+        json!({ "changes": changes }),
+    );
+    assert_eq!(names(&mut editor), ["nUmNovo"]);
+    editor.stop();
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
 fn modelo_que_muda_no_disco_e_analisado_de_novo() {
     let base = std::env::temp_dir().join(format!("senior-lsp-modelo-disco-{}", std::process::id()));
     let model = base.join("Modelos/M1.GER/Detalhe.json");
@@ -2371,6 +2493,81 @@ fn modelo_que_muda_no_disco_e_analisado_de_novo() {
         lsp_types::notification::DidChangeWatchedFiles::METHOD,
         json!({ "changes": [{ "uri": uri, "type": 2 }] }),
     );
+    editor.quiet();
+    editor.stop();
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn cada_json_do_modelo_e_analisado_com_o_proprio_texto() {
+    let base = std::env::temp_dir().join(format!("senior-lsp-modelo-dois-{}", std::process::id()));
+    let dir = base.join("Modelos/M1.GER");
+    std::fs::create_dir_all(&dir).unwrap();
+    let json =
+        |line: &str| format!(r#"{{"rule": {{"prop_name": "SOnPrint", "lines": ["{line}"]}}}}"#);
+    let (com_erro, certo) = (dir.join("Cabecalho.json"), dir.join("Detalhe.json"));
+    // Com o erro mais adiante no arquivo, a posição só sai certa pelo texto do próprio JSON.
+    let texto = format!(
+        r#"{{"titulo": "Cabeçalho do relatório", "r": {}}}"#,
+        json("x = ;")
+    );
+    std::fs::write(&com_erro, &texto).unwrap();
+    std::fs::write(&certo, json("x = 1;")).unwrap();
+    let folder = crate::form::uri_from_path(&base);
+    let (editor, _) = Editor::start_with(
+        None,
+        json!({ "analisar_pasta": true, "workspaceFolders": [{ "uri": folder, "name": "x" }] }),
+    );
+    let uri = crate::form::uri_from_path(&com_erro);
+    let da_pasta = editor.diagnostics();
+    assert_eq!(da_pasta.uri.as_str(), uri);
+    assert!(!da_pasta.diagnostics.is_empty());
+    editor.quiet();
+    // Os mesmos diagnósticos, nas mesmas posições, do arquivo aberto no editor.
+    editor.open(&uri, 1, &texto);
+    assert_eq!(editor.diagnostics().diagnostics, da_pasta.diagnostics);
+    editor.stop();
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn panico_ao_montar_o_modelo_tira_so_os_arquivos_fechados() {
+    let base =
+        std::env::temp_dir().join(format!("senior-lsp-modelo-panico-{}", std::process::id()));
+    let dir = base.join("Modelos/M1.GER");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Os dois JSON têm a marca, então a montagem dá pânico com qualquer um deles primeiro.
+    let json = format!(
+        r#"{{"marca": "{PANIC}", "rule": {{"prop_name": "SOnPrint", "lines": ["x = ;"]}}}}"#
+    );
+    let (fechado, aberto) = (dir.join("Cabecalho.json"), dir.join("Detalhe.json"));
+    std::fs::write(&fechado, &json).unwrap();
+    std::fs::write(&aberto, &json).unwrap();
+    let folder = crate::form::uri_from_path(&base);
+    let (editor, _) = Editor::start_with(
+        None,
+        json!({ "workspaceFolders": [{ "uri": folder, "name": "x" }] }),
+    );
+    let aberto_uri = crate::form::uri_from_path(&aberto);
+    editor.open(&aberto_uri, 1, &json);
+    assert!(!editor.diagnostics().diagnostics.is_empty());
+
+    // Ligar a análise da pasta monta o modelo, que dá pânico. Só o arquivo fechado fica de fora,
+    // e o aberto continua com o texto e os diagnósticos do editor.
+    editor.notify(
+        DidChangeConfiguration::METHOD,
+        json!({ "settings": { "analisar_pasta": true } }),
+    );
+    let log = loop {
+        if let Message::Notification(n) = editor.recv()
+            && n.method == "window/logMessage"
+        {
+            break n.params["message"].as_str().unwrap().to_owned();
+        }
+    };
+    let caminho = crate::form::path_from_uri(&crate::form::uri_from_path(&fechado)).unwrap();
+    assert!(log.contains(&caminho.display().to_string()), "{log}");
+    assert!(log.contains("pânico de teste"), "{log}");
     editor.quiet();
     editor.stop();
     std::fs::remove_dir_all(&base).unwrap();
