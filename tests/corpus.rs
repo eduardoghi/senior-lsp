@@ -7,6 +7,23 @@
 //! ```sh
 //! SENIOR_CORPUS=/caminho/das/regras cargo test --release --test corpus -- --ignored --nocapture
 //! ```
+//!
+//! O `diagnosticos_do_corpus` analisa a exportação inteira pelo servidor, como o editor com
+//! `analisar_pasta`, e confere os erros de todas as conferências. Ele precisa que `SENIOR_CORPUS`
+//! seja a pasta da exportação, com Regras, Formulários SGI, Web Services e Modelos, porque é pela
+//! pasta que o servidor escolhe o tipo de cada regra. Com `SENIOR_TBS` apontando para um
+//! `sapiens.tbs`, a análise roda também com esse dicionário de dados, que liga a conferência dos
+//! campos e das tabelas. Sem `SENIOR_CORPUS_ESPERADOS`, nenhum erro passa. Com ele, os erros têm de
+//! ser exatamente os do arquivo, uma linha `modo caminho:linha:coluna código` por erro, com o modo
+//! `sem-dicionario` ou `dicionario`. Cada modo é conferido só contra as próprias linhas, então o
+//! erro esperado num não cobre o outro, e a lista com linhas `dicionario` exige `SENIOR_TBS`. O
+//! arquivo fica junto do corpus, fora do repositório, e lista só erros confirmados no ERP, como o
+//! campo que saiu do dicionário e a regra ainda usa. O teste também falha quando o dicionário não
+//! carrega ou quando um arquivo fica fora da análise por erro interno, que sumiriam com os erros.
+
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
 
 mod support;
 
@@ -155,4 +172,192 @@ fn indentacao_das_regras_do_corpus() {
             "formatar de novo mudou: {instaveis:?}"
         );
     }
+}
+
+#[test]
+#[ignore = "precisa de SENIOR_CORPUS apontando para uma exportação do ERP"]
+fn diagnosticos_do_corpus() {
+    let raiz =
+        std::env::var("SENIOR_CORPUS").expect("defina SENIOR_CORPUS com o caminho da exportação");
+    // O erro pelo modo, caminho, posição e código, com a mensagem para mostrar.
+    let mut erros = std::collections::BTreeMap::new();
+    let mut modos = vec![(SEM_DICIONARIO, None)];
+    if let Ok(tbs) = std::env::var("SENIOR_TBS") {
+        modos.push((DICIONARIO, Some(tbs)));
+    }
+    let esperados: BTreeSet<String> = match std::env::var_os("SENIOR_CORPUS_ESPERADOS") {
+        Some(arquivo) => fs::read_to_string(arquivo)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_owned)
+            .collect(),
+        None => BTreeSet::new(),
+    };
+    for linha in &esperados {
+        let modo = linha.split(' ').next().unwrap_or_default();
+        assert!(
+            [SEM_DICIONARIO, DICIONARIO].contains(&modo),
+            "linha da lista sem o modo {SEM_DICIONARIO} ou {DICIONARIO}: {linha}"
+        );
+        assert!(
+            modos.iter().any(|(m, _)| *m == modo),
+            "a lista tem erros do modo {modo}, que só roda com SENIOR_TBS: {linha}"
+        );
+    }
+    for (modo, tbs) in &modos {
+        let (arquivos, achados) = analisar_pasta(Path::new(&raiz), tbs.as_deref());
+        eprintln!(
+            "{modo}: {arquivos} arquivos com diagnóstico, {} erros",
+            achados.len()
+        );
+        erros.extend(achados.into_iter().map(|(e, m)| (format!("{modo} {e}"), m)));
+    }
+    let novos: Vec<_> = erros
+        .iter()
+        .filter(|(e, _)| !esperados.contains(*e))
+        .map(|(e, m)| format!("{e} {m}"))
+        .collect();
+    let sumidos: Vec<_> = esperados
+        .iter()
+        .filter(|e| !erros.contains_key(*e))
+        .collect();
+    assert!(
+        novos.is_empty() && sumidos.is_empty(),
+        "{} erros fora da lista, os primeiros:\n{}\n{} da lista não apareceram, os primeiros:\n{}",
+        novos.len(),
+        novos[..novos.len().min(30)].join("\n"),
+        sumidos.len(),
+        sumidos
+            .iter()
+            .take(30)
+            .map(|e| e.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+}
+
+const SEM_DICIONARIO: &str = "sem-dicionario";
+const DICIONARIO: &str = "dicionario";
+
+/// Inicia o servidor na pasta com `analisar_pasta` e junta os diagnósticos de erro publicados,
+/// como `caminho:linha:coluna código` e a mensagem, com o caminho relativo à pasta e linha e coluna
+/// a partir de 1. Devolve também quantos arquivos receberam diagnósticos. Falha se o dicionário
+/// pedido não carregar ou se algum arquivo ficar fora da análise.
+fn analisar_pasta(raiz: &Path, tbs: Option<&str>) -> (usize, Vec<(String, String)>) {
+    // O stderr vai para um arquivo, que não enche como um pipe que ninguém lê durante a análise.
+    let log = std::env::temp_dir().join(format!("senior-lsp-corpus-{}.log", std::process::id()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_senior-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let raiz = raiz.canonicalize().unwrap();
+    let uri = senior_lsp::form::uri_from_path(&raiz);
+    let mut opcoes = serde_json::json!({ "analisar_pasta": true });
+    if let Some(tbs) = tbs {
+        opcoes["tbs_producao"] = tbs.into();
+    }
+    enviar(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "capabilities": {}, "initializationOptions": opcoes,
+            "workspaceFolders": [{ "uri": uri, "name": "corpus" }] } }),
+    );
+    receber(&mut stdout);
+    enviar(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    );
+    // O servidor analisa a pasta antes de ler o shutdown, então a resposta vem depois de tudo.
+    enviar(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown" }),
+    );
+    let (mut arquivos, mut erros, mut fora) = (BTreeSet::new(), Vec::new(), Vec::new());
+    loop {
+        let mensagem = receber(&mut stdout);
+        if mensagem["id"] == 2 {
+            break;
+        }
+        let texto = mensagem["params"]["message"].as_str().unwrap_or("");
+        if mensagem["method"] == "window/logMessage" && texto.contains("ficou fora da análise") {
+            fora.push(texto.to_owned());
+        }
+        if mensagem["method"] != "textDocument/publishDiagnostics" {
+            continue;
+        }
+        let params = &mensagem["params"];
+        let caminho = senior_lsp::form::path_from_uri(params["uri"].as_str().unwrap()).unwrap();
+        let relativo = caminho
+            .strip_prefix(&raiz)
+            .unwrap_or(&caminho)
+            .display()
+            .to_string();
+        arquivos.insert(relativo.clone());
+        for d in params["diagnostics"].as_array().unwrap() {
+            if d["severity"] != 1 {
+                continue;
+            }
+            let inicio = &d["range"]["start"];
+            let chave = format!(
+                "{relativo}:{}:{} {}",
+                inicio["line"].as_u64().unwrap() + 1,
+                inicio["character"].as_u64().unwrap() + 1,
+                d["code"].as_str().unwrap_or("-"),
+            );
+            erros.push((chave, d["message"].as_str().unwrap_or("").to_owned()));
+        }
+    }
+    enviar(
+        &mut stdin,
+        serde_json::json!({ "jsonrpc": "2.0", "method": "exit" }),
+    );
+    assert!(child.wait().unwrap().success());
+    let stderr = fs::read_to_string(&log).unwrap_or_default();
+    fs::remove_file(&log).unwrap();
+    assert!(
+        fora.is_empty(),
+        "arquivos fora da análise:\n{}",
+        fora.join("\n")
+    );
+    if let Some(tbs) = tbs {
+        let carregado = format!("senior-lsp: dicionário {tbs} com ");
+        assert!(
+            stderr.lines().any(|l| l.starts_with(&carregado)),
+            "o dicionário {tbs} não carregou:\n{stderr}"
+        );
+    }
+    (arquivos.len(), erros)
+}
+
+fn enviar(stdin: &mut impl Write, mensagem: serde_json::Value) {
+    let corpo = mensagem.to_string();
+    write!(stdin, "Content-Length: {}\r\n\r\n{corpo}", corpo.len()).unwrap();
+    stdin.flush().unwrap();
+}
+
+fn receber(stdout: &mut impl BufRead) -> serde_json::Value {
+    let mut tamanho = 0;
+    loop {
+        let mut linha = String::new();
+        stdout.read_line(&mut linha).unwrap();
+        assert!(!linha.is_empty(), "o servidor fechou o stdout");
+        let linha = linha.trim_end();
+        if linha.is_empty() {
+            break;
+        }
+        if let Some((nome, valor)) = linha.split_once(':')
+            && nome.eq_ignore_ascii_case("Content-Length")
+        {
+            tamanho = valor.trim().parse().unwrap();
+        }
+    }
+    let mut corpo = vec![0; tamanho];
+    stdout.read_exact(&mut corpo).unwrap();
+    serde_json::from_slice(&corpo).unwrap()
 }
