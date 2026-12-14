@@ -32,7 +32,7 @@ jobs:
         working-directory: plugin/vscode
         shell: bash
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run compile
           npm run test:unit
 
@@ -126,7 +126,7 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 --manifest-path ../../Cargo.toml | jq -r '.packages[0].version')
           test "$(jq -r .version package.json)" = "$version"
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run compile
       - run: npm run test:unit
       - run: npx vsce package

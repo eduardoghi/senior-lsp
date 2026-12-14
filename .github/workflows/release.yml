@@ -69,7 +69,7 @@ jobs:
         working-directory: plugin/vscode
         run: |
           test "$(jq -r .version package.json)" = "${GITHUB_REF_NAME#v}"
-          npm ci
+          npm ci --ignore-scripts
           npm run compile
           npx vsce package --out "../../dist/senior-lsp-${GITHUB_REF_NAME#v}.vsix"
       - name: Publica o release
