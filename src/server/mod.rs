@@ -1104,6 +1104,14 @@ impl Server<'_> {
                 let params: DidOpenTextDocumentParams =
                     serde_json::from_value(notification.params)?;
                 let doc = params.text_document;
+                // Daqui em diante o arquivo vai pela URI do editor, e o que a análise da pasta
+                // publicou na outra forma do mesmo caminho sai.
+                if let Some(before) = crate::form::remember_client_uri(doc.uri.as_str())
+                    && let Ok(before) = before.parse::<Uri>()
+                    && self.published.borrow().contains(&before)
+                {
+                    self.send_diagnostics(before, Vec::new(), None)?;
+                }
                 // Abrir um arquivo é a chance de o editor sem aviso de arquivo (como o Kate) ver um
                 // `senior-lsp.json` novo ou alterado.
                 self.configs.borrow_mut().clear();
@@ -1187,8 +1195,12 @@ impl Server<'_> {
                         continue;
                     }
                     if deleted {
-                        if self.documents.get(&change.uri).is_none() {
-                            self.send_diagnostics(change.uri, Vec::new(), None)?;
+                        // Os diagnósticos do disco foram publicados na URI que o servidor monta.
+                        let uri = crate::form::uri_from_path(&path)
+                            .parse::<Uri>()
+                            .unwrap_or(change.uri);
+                        if self.documents.get(&uri).is_none() {
+                            self.send_diagnostics(uri, Vec::new(), None)?;
                         }
                     } else {
                         self.analyze_disk(&path)?;

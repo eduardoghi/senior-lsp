@@ -981,10 +981,41 @@ pub fn path_from_uri(uri: &str) -> Option<PathBuf> {
     path_text_from_uri(uri, cfg!(windows)).map(PathBuf::from)
 }
 
-/// URI `file://` de um caminho local, na forma que o VS Code manda. A URI do arquivo aberto e a do
-/// mesmo arquivo lido do disco precisam ser iguais, porque o servidor compara as duas como texto.
+/// URI `file://` de um caminho local. A URI do arquivo aberto e a do mesmo arquivo lido do disco
+/// precisam ser iguais, porque o servidor compara as duas como texto e responde com elas. Vale a
+/// URI com que o editor abriu o arquivo, guardada pelo [`remember_client_uri`], e sem ela a forma
+/// que o VS Code manda.
 pub fn uri_from_path(path: &Path) -> String {
-    uri_from_path_text(&path.to_string_lossy(), cfg!(windows))
+    let opened = CLIENT_URIS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(path)
+        .cloned();
+    opened.unwrap_or_else(|| uri_from_path_text(&path.to_string_lossy(), cfg!(windows)))
+}
+
+/// A URI com que o editor abriu cada arquivo, pelo caminho, quando ela é outra forma de escrever o
+/// mesmo caminho (`file:///C:/x` no lugar de `file:///c%3A/x`, ou `(` sem codificar). Fica depois
+/// de fechar o arquivo, para os diagnósticos do disco irem para a URI que o editor conhece. É do
+/// processo, porque o servidor é um por processo e as threads da análise também montam URIs.
+static CLIENT_URIS: std::sync::LazyLock<std::sync::RwLock<HashMap<PathBuf, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Guarda a URI com que o editor abriu o arquivo. Devolve a que o servidor usava para o mesmo
+/// caminho, quando era outra, para quem chama limpar o que publicou nela.
+pub(crate) fn remember_client_uri(uri: &str) -> Option<String> {
+    let path = path_from_uri(uri)?;
+    let before = uri_from_path(&path);
+    let own = uri_from_path_text(&path.to_string_lossy(), cfg!(windows));
+    let mut opened = CLIENT_URIS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if uri == own {
+        opened.remove(&path);
+    } else {
+        opened.insert(path, uri.to_owned());
+    }
+    (before != uri).then_some(before)
 }
 
 /// O [`path_from_uri`] com o estilo de caminho escolhido, para os testes conferirem o do Windows

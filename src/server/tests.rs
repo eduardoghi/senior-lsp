@@ -2461,6 +2461,74 @@ fn panico_ao_ler_as_definicoes_nao_para_a_busca_de_simbolos() {
 }
 
 #[test]
+fn uri_do_editor_vale_para_o_arquivo_aberto_em_outra_forma() {
+    let base = std::env::temp_dir().join(format!("senior-lsp-uri-cliente-{}", std::process::id()));
+    let form = base.join("Formulários SGI/interface/F (1)");
+    let raiz = form.join("rule.txt");
+    let acao = form.join("actions/A1/rule.txt");
+    std::fs::create_dir_all(acao.parent().unwrap()).unwrap();
+    let definicao = "definir funcao Atualiza(numero p);\nfuncao Atualiza(numero p); { y = p; }\n";
+    std::fs::write(&raiz, format!("{definicao}x = ;")).unwrap();
+    std::fs::write(&acao, "Atualiza(1);").unwrap();
+    // A forma do servidor, antes de o editor abrir, e a do editor, que não codifica os parênteses
+    // nem o `:` do drive, como o `pathToFileURL` do Node.
+    let do_servidor = crate::form::uri_from_path(&raiz);
+    let do_editor = do_servidor
+        .replace("%28", "(")
+        .replace("%29", ")")
+        .replace("%3A", ":");
+    assert_ne!(do_servidor, do_editor);
+    let folder = crate::form::uri_from_path(&base);
+    let (mut editor, _) = Editor::start_with(
+        None,
+        json!({ "analisar_pasta": true, "workspaceFolders": [{ "uri": folder, "name": "x" }] }),
+    );
+    let d = editor.diagnostics();
+    assert_eq!(d.uri.as_str(), do_servidor);
+    assert!(!d.diagnostics.is_empty());
+
+    // Aberto pelo editor, o erro do disco some da forma do servidor e vale a do editor.
+    editor.open(&do_editor, 1, definicao);
+    let d = editor.diagnostics();
+    assert_eq!(d.uri.as_str(), do_servidor);
+    assert!(d.diagnostics.is_empty());
+    let d = editor.diagnostics();
+    assert_eq!(d.uri.as_str(), do_editor);
+    assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+    // A regra aberta que muda no disco continua com o texto do editor, sem publicar a do disco.
+    editor.notify(
+        lsp_types::notification::DidChangeWatchedFiles::METHOD,
+        json!({ "changes": [{ "uri": do_editor, "type": 2 }] }),
+    );
+    editor.quiet();
+
+    // A definição na regra de cima volta na URI com que o editor a abriu.
+    let acao_uri = crate::form::uri_from_path(&acao);
+    editor.open(&acao_uri, 1, "Atualiza(1);");
+    assert!(editor.diagnostics().diagnostics.is_empty());
+    let at =
+        json!({ "textDocument": { "uri": acao_uri }, "position": { "line": 0, "character": 2 } });
+    let r = editor.request(GotoDefinition::METHOD, at);
+    let locations = r.response_result.unwrap();
+    assert_eq!(locations[0]["uri"], do_editor.as_str());
+    let found = workspace_symbols(&mut editor, "atualiza");
+    assert!(!found.is_empty());
+    let response = editor.request("workspace/symbol", json!({ "query": "atualiza" }));
+    let symbols: Vec<lsp_types::SymbolInformation> =
+        serde_json::from_value(response.response_result.unwrap()).unwrap();
+    assert!(symbols.iter().all(|s| s.location.uri.as_str() == do_editor));
+
+    // Fechada, volta o erro do disco, na URI do editor.
+    editor.close(&do_editor);
+    let d = editor.diagnostics();
+    assert_eq!(d.uri.as_str(), do_editor);
+    assert!(!d.diagnostics.is_empty());
+    editor.quiet();
+    editor.stop();
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
 fn modelo_que_muda_no_disco_e_analisado_de_novo() {
     let base = std::env::temp_dir().join(format!("senior-lsp-modelo-disco-{}", std::process::id()));
     let model = base.join("Modelos/M1.GER/Detalhe.json");
