@@ -2529,6 +2529,49 @@ fn uri_do_editor_vale_para_o_arquivo_aberto_em_outra_forma() {
 }
 
 #[test]
+fn versao_do_erp_escolhe_o_catalogo_de_identificadores() {
+    // O SEN113 só é conferido com todos os códigos da diretiva no catálogo, e o catálogo de teste
+    // da 5.0.0.0 não tem o CPR-420APROC01.
+    let text = "@ senior-lsp-identificador CPR-420APROC01 @\nx = E070EMP.CodEmp;";
+    let (base, config, uri) = pasta_com_config(
+        "versao-erp",
+        r#"{ "erpVersion": "5.0.0.0" }"#,
+        "regras/R1.LSP/Rule.txt",
+        text,
+    );
+    let sen113 = |d: &PublishDiagnosticsParams| {
+        d.diagnostics
+            .iter()
+            .any(|d| d.code == Some(lsp_types::NumberOrString::String("SEN113".into())))
+    };
+
+    // Na análise da pasta e no arquivo aberto vale o catálogo da versão do `senior-lsp.json`.
+    let folder = crate::form::uri_from_path(&base);
+    let options =
+        json!({ "analisar_pasta": true, "workspaceFolders": [{ "uri": folder, "name": "x" }] });
+    let (editor, _) = Editor::start_with(None, options);
+    editor.quiet();
+    editor.open(&uri, 1, text);
+    assert!(!sen113(&editor.diagnostics()));
+
+    // Com a versão nova, o arquivo aberto é remontado com o catálogo dela.
+    std::fs::write(&config, r#"{ "erpVersion": "5.10.4.139" }"#).unwrap();
+    config_mudou(&editor, &config);
+    let d = editor.diagnostics();
+    assert_eq!(d.uri.as_str(), uri);
+    assert!(sen113(&d), "{d:?}");
+    editor.stop();
+
+    // Sem o arquivo aberto, a análise da pasta também usa o catálogo da versão nova.
+    let options =
+        json!({ "analisar_pasta": true, "workspaceFolders": [{ "uri": folder, "name": "x" }] });
+    let (editor, _) = Editor::start_with(None, options);
+    assert!(sen113(&editor.diagnostics()));
+    editor.stop();
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
 fn modelo_que_muda_no_disco_e_analisado_de_novo() {
     let base = std::env::temp_dir().join(format!("senior-lsp-modelo-disco-{}", std::process::id()));
     let model = base.join("Modelos/M1.GER/Detalhe.json");
@@ -5749,7 +5792,7 @@ fn completar_codigo_da_diretiva_de_identificador() {
     );
     assert!(dois[0].2.as_deref().unwrap().ends_with('…'));
     // Logo depois do nome, todos. O que a diretiva já cita sai da lista.
-    assert_eq!(itens("@ senior-lsp-identificador | @").len(), 1693);
+    assert_eq!(itens("@ senior-lsp-identificador | @").len(), 1695);
     let resto = itens("@ senior-lsp-identificador CPR-420APROC01, cpr-420aproc0| @");
     assert_eq!(
         resto.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(),

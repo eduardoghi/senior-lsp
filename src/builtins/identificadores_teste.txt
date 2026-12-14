@@ -24,3 +24,13 @@ ZZZ-000TABEX01 Identificador de teste com a tabela que só se sabe na execução
     VSNomTab alfa Nome da tabela
     $VS * sufixo _Ant
     $VS * sufixo _Nov
+
+ZZZ-000TABRE01 Identificador de teste que expõe uma tabela e copia de volta dois campos dela.
+    @E999REF CodRef;NomRef
+    $VZ * sufixo _Fim
+    $VN # sufixo _Qtd
+    $VW * sufixo _Sem
+
+ZZZ-000TABRE02 Identificador de teste que expõe a mesma tabela com outro campo de volta.
+    @E999REF NomRef;DesRef
+    $VZ * sufixo _Fim

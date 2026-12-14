@@ -279,6 +279,13 @@ const CATALOG_FILES: &[(&str, &str)] = &[(
     include_str!("builtins/identificadores/5.10.4.139.txt"),
 )];
 
+/// Um catálogo de versão mais antiga, só com os identificadores de teste, para os testes terem
+/// entre o que escolher pelo `erpVersion` enquanto o servidor traz um catálogo só.
+#[cfg(test)]
+const TEST_CATALOG_FILES: &[(&str, &str)] = &[("5.0.0.0", "")];
+#[cfg(not(test))]
+const TEST_CATALOG_FILES: &[(&str, &str)] = &[];
+
 /// Os identificadores de regra de uma versão do ERP, na ordem do código, e o índice pelo código em
 /// maiúsculas.
 #[derive(Debug)]
@@ -348,8 +355,9 @@ impl Catalog {
 }
 
 static CATALOGS: LazyLock<Vec<Catalog>> = LazyLock::new(|| {
-    CATALOG_FILES
+    TEST_CATALOG_FILES
         .iter()
+        .chain(CATALOG_FILES)
         .map(|&(version, text)| Catalog::parse(version, text))
         .collect()
 });
@@ -935,6 +943,17 @@ mod tests {
         assert!(e120ped.returns_field("usu_exemplo") && !e120ped.returns_field("SitPed"));
         assert!(!e120ped.returns_field("USU"));
         assert!(pesos.table("E140NFV").is_none());
+        // Dois que expõem a mesma tabela copiam de volta só o campo que os dois copiam, uma vez.
+        let um = IdentifierScope::new(["ZZZ-000TABRE01"]);
+        assert_eq!(um.table("E999REF").unwrap().returns, ["CodRef", "NomRef"]);
+        let dois = IdentifierScope::new(["ZZZ-000TABRE01", "ZZZ-000TABRE02"]);
+        assert_eq!(dois.table("E999REF").unwrap().returns, ["NomRef"]);
+        // Dos curingas, fica o que os dois têm.
+        assert!(dois.variable("VZCodRef_Fim").is_some());
+        assert!(dois.variable("VWCodRef_Sem").is_none() && dois.variable("VN1_Qtd").is_none());
+        // Na variável por número com sufixo, o número fica entre o prefixo e o sufixo.
+        assert!(um.variable("VN12_Qtd").is_some());
+        assert!(um.variable("VNx_Qtd").is_none() && um.variable("VN12_Qtdx").is_none());
     }
 
     #[test]
@@ -1130,14 +1149,18 @@ mod tests {
         // Mais antiga que todas, vale a primeira.
         assert_eq!(choose_version(&versoes, Some("5.10.4.134")), 0);
         assert_eq!(parse_erp_version("5.10.4"), None);
-        assert_eq!(catalog(Some("5.10.4.134")).version, "5.10.4.139");
+        // Os catálogos de verdade, depois do de teste, mais antigo.
+        assert_eq!(catalog(Some("5.10.4.134")).version, "5.0.0.0");
+        assert_eq!(catalog(Some("4.0.0.0")).version, "5.0.0.0");
+        assert_eq!(catalog(Some("5.10.4.139")).version, "5.10.4.139");
+        assert_eq!(catalog(None).version, "5.10.4.139");
     }
 
     #[test]
     fn catalogo_de_identificadores() {
         let todos = identifiers();
-        // Os 1687 do catálogo da 5.10.4.139 e os 6 de teste.
-        assert_eq!(todos.len(), 1693);
+        // Os 1687 do catálogo da 5.10.4.139 e os 8 de teste.
+        assert_eq!(todos.len(), 1695);
         // Na ordem do código, sem repetir, e cada um com variável ou tabela.
         assert!(todos.windows(2).all(|w| w[0].code < w[1].code));
         assert!(todos.iter().all(|i| {
