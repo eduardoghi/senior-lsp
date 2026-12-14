@@ -19,6 +19,18 @@ jobs:
       - run: cargo test --locked
       - run: shellcheck plugin/claude-code/server/senior-lsp
 
+  # O rust-version do Cargo.toml é o Rust mínimo declarado, e os outros jobs usam o stable mais
+  # novo, que aceitaria um recurso que o mínimo não tem.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compila com o Rust mínimo do Cargo.toml
+        run: |
+          msrv=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --all-targets --locked
+
   # O release também publica o binário de Windows, onde os caminhos e as URIs têm outra forma.
   test-windows:
     runs-on: windows-latest
