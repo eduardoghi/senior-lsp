@@ -1,0 +1,26 @@
+# Atualizações das dependências, uma vez por mês e agrupadas por ecossistema, para não virar um PR
+# por pacote. Os avisos de vulnerabilidade não esperam o mês, porque a auditoria roda toda semana.
+# O adaptador do Serena fica de fora porque o CI não o testa.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: ["/", "/fuzz"]
+    schedule:
+      interval: monthly
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /plugin/vscode
+    schedule:
+      interval: monthly
+    groups:
+      npm:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,66 @@
+name: Auditoria
+
+# Confere as dependências contra os avisos de vulnerabilidade publicados. Roda toda semana, porque
+# um aviso novo aparece sem mudança no repositório, e nos PRs que mexem nos lockfiles.
+on:
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**/Cargo.lock'
+      - '**/package-lock.json'
+      - .github/workflows/audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  cargo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny check advisories
+      - run: cargo deny check advisories
+        working-directory: fuzz
+
+  npm:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugin/vscode
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # As dependências que vão no pacote da extensão não podem ter aviso nenhum.
+      - run: npm audit --omit=dev
+      # As de desenvolvimento (o vsce e o TypeScript) rodam só no CI e no release, com arquivos do
+      # próprio repositório. Os avisos delas vão para o resumo do job, e só um que ainda não foi
+      # avaliado falha. O avaliado que some do relatório pode sair da lista.
+      - name: Avisos das dependências de desenvolvimento
+        env:
+          # O minimatch do @vscode/vsce, que só lê os padrões do .vscodeignore do repositório. Até a
+          # 4.1.1 o vsce não tem versão com o minimatch corrigido.
+          AVALIADOS: GHSA-g3hv-75wg-m249 GHSA-c859-jr93-m5j4
+        run: |
+          npm audit --json > audit.json || true
+          jq -r '.vulnerabilities[].via[] | objects | "\(.url | split("/") | last) \(.severity) \(.name) \(.range) \(.title)"' audit.json \
+            | sort -u > avisos.txt
+          {
+            echo "### Avisos do npm audit"
+            if [ -s avisos.txt ]; then sed 's/^/- /' avisos.txt; else echo "Nenhum."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat avisos.txt
+          novos=$(cut -d ' ' -f 1 avisos.txt | grep -vxF -f <(tr ' ' '\n' <<< "$AVALIADOS") || true)
+          for id in $AVALIADOS; do
+            grep -q "^$id " avisos.txt || echo "::notice::$id não aparece mais e pode sair da lista."
+          done
+          if [ -n "$novos" ]; then
+            echo "::error::Aviso ainda não avaliado: $novos"
+            exit 1
+          fi
