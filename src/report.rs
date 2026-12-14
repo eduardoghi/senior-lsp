@@ -977,7 +977,8 @@ mod tests {
 
     #[test]
     fn ve_a_mudanca_dos_outros_arquivos_do_modelo() {
-        let base = std::env::temp_dir().join(format!("senior-lsp-modelo-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("senior-lsp-modelo-mudanca-{}", std::process::id()));
         let dir = base.join("Modelos/M1.GER");
         std::fs::create_dir_all(dir.join("regras")).unwrap();
         let rule =
