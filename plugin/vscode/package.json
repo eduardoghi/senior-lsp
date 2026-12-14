@@ -143,10 +143,10 @@
         "vscode-languageclient": "^12.0.0"
     },
     "devDependencies": {
-        "@types/node": "^20.0.0",
-        "@types/vscode": "~1.91.0",
+        "@types/node": "^26.6.12",
+        "@types/vscode": "~1.150.0",
         "@vscode/test-electron": "^3.1.0",
-        "@vscode/vsce": "^4.1.0",
+        "@vscode/vsce": "^4.1.1",
         "typescript": "^7.0.2"
     }
 }
