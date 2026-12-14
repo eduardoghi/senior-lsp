@@ -136,7 +136,8 @@
         "compile": "tsc -p .",
         "watch": "tsc -watch -p .",
         "package": "vsce package",
-        "test": "node ./test/runTest.js"
+        "test": "node ./test/runTest.js",
+        "test:unit": "node --test test/download.test.js"
     },
     "dependencies": {
         "vscode-languageclient": "^11.0.0"

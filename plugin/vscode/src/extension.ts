@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -9,8 +7,7 @@ import {
     ServerOptions,
     WorkspaceEdit as LspWorkspaceEdit,
 } from "vscode-languageclient/node";
-
-const REPO = "eduardoghi/senior-lsp";
+import { ensureBinary, fetchBytes } from "./download";
 
 /** Comando do servidor que troca o tipo da regra de um arquivo solto, e pedido que devolve o tipo. */
 const SERVER_COMMAND = "senior-lsp.tipoRegra";
@@ -263,64 +260,14 @@ async function serverCommand(
         return localBuild;
     }
 
-    return download(context, output, exe);
-}
-
-/** Baixa do release a versão igual à da extensão, confere o SHA-256 e guarda no armazenamento da extensão. */
-async function download(context: vscode.ExtensionContext, output: vscode.LogOutputChannel, exe: string): Promise<string> {
-    const target = releaseTarget();
-    const version = context.extension.packageJSON.version as string;
-    const dir = context.globalStorageUri.fsPath;
-    const binary = path.join(dir, `senior-lsp-${version}${exe}`);
-    if (existsSync(binary)) {
-        return binary;
-    }
-
-    const url = `https://github.com/${REPO}/releases/download/v${version}/senior-lsp-${target}${exe}`;
-    output.info(`baixando ${url}`);
-    const [data, checksum] = await Promise.all([fetchBytes(url), fetchBytes(`${url}.sha256`)]);
-    const expected = new TextDecoder().decode(checksum).split(/\s+/)[0];
-    const actual = createHash("sha256").update(data).digest("hex");
-    if (expected !== actual) {
-        throw new Error("o SHA-256 do binário baixado não confere com o do release.");
-    }
-
-    await mkdir(dir, { recursive: true });
-    // Grava com outro nome e renomeia, para um download interrompido não ficar no lugar do binário.
-    const tmp = `${binary}.download`;
-    await writeFile(tmp, data);
-    await chmod(tmp, 0o755);
-    await rm(binary, { force: true });
-    await rename(tmp, binary);
-    await removeOldBinaries(dir, binary, output);
-    return binary;
-}
-
-/**
- * Apaga os binários de outras versões e os downloads interrompidos, que ficam na pasta a cada
- * versão nova da extensão. Um que não pôde ser apagado, como o que outra janela do VS Code ainda
- * roda no Windows, fica para o próximo download.
- */
-async function removeOldBinaries(dir: string, keep: string, output: vscode.LogOutputChannel): Promise<void> {
-    let names: string[];
-    try {
-        names = await readdir(dir);
-    } catch {
-        return;
-    }
-    for (const name of names) {
-        const file = path.join(dir, name);
-        // O `.download` pode ser o de outra janela baixando ao mesmo tempo.
-        if (!name.startsWith("senior-lsp-") || name.endsWith(".download") || file === keep) {
-            continue;
-        }
-        try {
-            await rm(file, { force: true });
-            output.info(`apagado ${file}`);
-        } catch (error) {
-            output.warn(`não foi possível apagar ${file}: ${error}`);
-        }
-    }
+    return ensureBinary({
+        dir: context.globalStorageUri.fsPath,
+        version: context.extension.packageJSON.version as string,
+        target: releaseTarget(),
+        exe,
+        fetchBytes,
+        log: output,
+    });
 }
 
 function releaseTarget(): string {
@@ -335,14 +282,6 @@ function releaseTarget(): string {
                 `não há binário pronto para ${key}. Compile com cargo build --release e informe o caminho em seniorLsp.server.path.`,
             );
     }
-}
-
-async function fetchBytes(url: string): Promise<Uint8Array> {
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error(`não foi possível baixar ${url} (HTTP ${response.status}).`);
-    }
-    return new Uint8Array(await response.arrayBuffer());
 }
 
 /**
