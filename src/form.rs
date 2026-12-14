@@ -975,22 +975,93 @@ fn wanted(reach: Reach, own: bool) -> bool {
     }
 }
 
-/// Caminho local de uma URI `file://`. `None` para outro esquema.
+/// Caminho local de uma URI `file://`. `None` para outro esquema e, fora do Windows, para uma URI
+/// com servidor, que lá não tem caminho local.
 pub fn path_from_uri(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    Some(PathBuf::from(crate::builtins::percent_decode(rest)))
+    path_text_from_uri(uri, cfg!(windows)).map(PathBuf::from)
 }
 
-/// URI `file://` de um caminho local, com os bytes fora de letras, dígitos e `/-._~` em `%XX`.
+/// URI `file://` de um caminho local, na forma que o VS Code manda. A URI do arquivo aberto e a do
+/// mesmo arquivo lido do disco precisam ser iguais, porque o servidor compara as duas como texto.
 pub fn uri_from_path(path: &Path) -> String {
-    let mut uri = String::from("file://");
-    for &b in path.to_string_lossy().as_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-            uri.push(b as char);
-        } else {
-            uri.push_str(&format!("%{b:02X}"));
+    uri_from_path_text(&path.to_string_lossy(), cfg!(windows))
+}
+
+/// O [`path_from_uri`] com o estilo de caminho escolhido, para os testes conferirem o do Windows
+/// em qualquer sistema. No Windows, `file:///c%3A/a/b` vira `C:\a\b` e `file://srv/share/a` vira
+/// `\\srv\share\a`, e a letra do drive pode vir com o `:` codificado ou não.
+fn path_text_from_uri(uri: &str, windows: bool) -> Option<String> {
+    let scheme = uri.get(..7).filter(|s| s.eq_ignore_ascii_case("file://"))?;
+    let rest = &uri[scheme.len()..];
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = crate::builtins::percent_decode(host);
+    let path = crate::builtins::percent_decode(path);
+    let local = host.is_empty() || host.eq_ignore_ascii_case("localhost");
+    if !windows {
+        return local.then_some(path);
+    }
+    if !local {
+        return Some(format!(r"\\{host}{}", path.replace('/', r"\")));
+    }
+    // `/c:` ou `/c:/...`, com a letra do drive em maiúscula, como o Windows escreve.
+    if let [b'/', drive, b':', ..] = *path.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        let rest = &path[3..];
+        if rest.is_empty() || rest.starts_with('/') {
+            let drive = drive.to_ascii_uppercase() as char;
+            let rest = if rest.is_empty() { "/" } else { rest };
+            return Some(format!("{drive}:{}", rest.replace('/', r"\")));
         }
     }
+    Some(path.replace('/', r"\"))
+}
+
+/// O [`uri_from_path`] com o estilo de caminho escolhido. Os bytes fora de letras, dígitos e
+/// `/-._~` vão em `%XX`, o que inclui o `:` do drive. A letra do drive e o servidor do caminho UNC
+/// ficam em minúscula, como o VS Code escreve.
+fn uri_from_path_text(path: &str, windows: bool) -> String {
+    let encode = |text: &str, uri: &mut String| {
+        for &b in text.as_bytes() {
+            if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+                uri.push(b as char);
+            } else {
+                uri.push_str(&format!("%{b:02X}"));
+            }
+        }
+    };
+    let mut uri = String::from("file://");
+    if !windows {
+        encode(path, &mut uri);
+        return uri;
+    }
+    let path = path.replace('\\', "/");
+    // Caminho estendido, como o que o `canonicalize` devolve.
+    let path = match path.strip_prefix("//?/") {
+        Some(rest) => match rest.get(..4).filter(|p| p.eq_ignore_ascii_case("UNC/")) {
+            Some(_) => format!("//{}", &rest[4..]),
+            None => rest.to_owned(),
+        },
+        None => path,
+    };
+    if let Some(unc) = path.strip_prefix("//") {
+        let (host, rest) = unc.split_at(unc.find('/').unwrap_or(unc.len()));
+        encode(&host.to_ascii_lowercase(), &mut uri);
+        encode(rest, &mut uri);
+        return uri;
+    }
+    if let [drive, b':', ..] = *path.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        uri.push('/');
+        uri.push(drive.to_ascii_lowercase() as char);
+        encode(&path[1..], &mut uri);
+        return uri;
+    }
+    if !path.starts_with('/') {
+        uri.push('/');
+    }
+    encode(&path, &mut uri);
     uri
 }
 
@@ -1632,5 +1703,99 @@ mod tests {
             "file:///c/Formul%C3%A1rios%20SGI/interface/F%201/rule.txt"
         );
         assert_eq!(path_from_uri(&uri).unwrap(), path);
+    }
+
+    #[test]
+    fn uri_e_caminho_no_estilo_unix() {
+        let unix = |uri| path_text_from_uri(uri, false);
+        assert_eq!(
+            uri_from_path_text("/home/u/Formulários SGI/F (1)/rule.txt", false),
+            "file:///home/u/Formul%C3%A1rios%20SGI/F%20%281%29/rule.txt"
+        );
+        assert_eq!(unix("file:///a/b%20c").as_deref(), Some("/a/b c"));
+        assert_eq!(unix("FILE:///a").as_deref(), Some("/a"));
+        assert_eq!(unix("file://localhost/a").as_deref(), Some("/a"));
+        // Servidor na URI não é caminho local fora do Windows.
+        assert_eq!(unix("file://srv/share/a"), None);
+        assert_eq!(unix("untitled:Untitled-1"), None);
+        assert_eq!(unix("file:/"), None);
+        assert_eq!(unix(""), None);
+    }
+
+    #[test]
+    fn uri_e_caminho_no_estilo_windows() {
+        let win = |uri| path_text_from_uri(uri, true);
+        // Como o VS Code manda, com o `:` codificado e o drive em minúscula, e como outros
+        // editores mandam, com o `:` cru.
+        let regra = r"C:\Users\Zé\Formulários SGI\F 1\rule.txt";
+        let uri = "file:///c%3A/Users/Z%C3%A9/Formul%C3%A1rios%20SGI/F%201/rule.txt";
+        assert_eq!(uri_from_path_text(regra, true), uri);
+        assert_eq!(win(uri).as_deref(), Some(regra));
+        assert_eq!(
+            win("file:///C:/Users/Z%C3%A9/Formul%C3%A1rios%20SGI/F%201/rule.txt").as_deref(),
+            Some(regra)
+        );
+        assert_eq!(win("file:///d%3A").as_deref(), Some(r"D:\"));
+        assert_eq!(win("file:///d%3A/").as_deref(), Some(r"D:\"));
+        assert_eq!(uri_from_path_text(r"D:\", true), "file:///d%3A/");
+        // Caminho UNC de compartilhamento de rede, com o servidor em minúscula na URI.
+        assert_eq!(
+            uri_from_path_text(r"\\Servidor\Regras ERP\R1.LSP\Rule.txt", true),
+            "file://servidor/Regras%20ERP/R1.LSP/Rule.txt"
+        );
+        assert_eq!(
+            win("file://servidor/Regras%20ERP/R1.LSP/Rule.txt").as_deref(),
+            Some(r"\\servidor\Regras ERP\R1.LSP\Rule.txt")
+        );
+        // Caminho estendido, local e de rede.
+        assert_eq!(uri_from_path_text(r"\\?\C:\a\b", true), "file:///c%3A/a/b");
+        assert_eq!(
+            uri_from_path_text(r"\\?\UNC\srv\share\a", true),
+            "file://srv/share/a"
+        );
+        // Sem drive, o caminho é da raiz do drive atual.
+        assert_eq!(
+            win("file:///regras/R.LSP/Rule.txt").as_deref(),
+            Some(r"\regras\R.LSP\Rule.txt")
+        );
+        assert_eq!(uri_from_path_text(r"\regras\x", true), "file:///regras/x");
+        // Só uma letra seguida de `:` e do fim ou de uma barra é drive.
+        assert_eq!(win("file:///c%3Ax/a").as_deref(), Some(r"\c:x\a"));
+        assert_eq!(win("file:///1%3A/a").as_deref(), Some(r"\1:\a"));
+        assert_eq!(win("file:///ab/x").as_deref(), Some(r"\ab\x"));
+        assert_eq!(win("file:///a").as_deref(), Some(r"\a"));
+        assert_eq!(win("file://").as_deref(), Some(""));
+        assert_eq!(uri_from_path_text(r"1:\x", true), "file:///1%3A/x");
+        assert_eq!(uri_from_path_text(r"ab\x", true), "file:///ab/x");
+        assert_eq!(uri_from_path_text("a", true), "file:///a");
+    }
+
+    #[test]
+    fn uri_e_caminho_vao_e_voltam_nos_dois_estilos() {
+        let unix = [
+            "/",
+            "/a",
+            "/home/u/Formulários SGI/interface/F 1/rule.txt",
+            "/x/100% #?&=+;,'()[]{}!$@~/ação ç ü 中文.txt",
+        ];
+        for path in unix {
+            let uri = uri_from_path_text(path, false);
+            assert!(uri.parse::<lsp_types::Uri>().is_ok(), "{uri}");
+            assert_eq!(path_text_from_uri(&uri, false).as_deref(), Some(path));
+        }
+        let windows = [
+            r"C:\",
+            r"C:\a",
+            r"C:\Users\Zé\Formulários SGI\F 1\rule.txt",
+            r"Z:\x\100% #?&=+;,'()[]{}!$@~\ação ç ü 中文.txt",
+            r"\\srv\share",
+            r"\\srv\share\Regras ERP\Rule.txt",
+            r"\regras\x",
+        ];
+        for path in windows {
+            let uri = uri_from_path_text(path, true);
+            assert!(uri.parse::<lsp_types::Uri>().is_ok(), "{uri}");
+            assert_eq!(path_text_from_uri(&uri, true).as_deref(), Some(path));
+        }
     }
 }
