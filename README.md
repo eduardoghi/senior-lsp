@@ -77,8 +77,9 @@ e configurar em [Codex com Serena](docs/editores.md#codex-com-serena).
 ### Outros editores
 
 O servidor conversa pelo stdin e stdout, como qualquer servidor LSP. Os
-[releases](https://github.com/eduardoghi/senior-lsp/releases) trazem o binário para Linux x86_64 e
-Windows x86_64. Em outro sistema, [compile a partir do código](docs/editores.md#compilar). A
+[releases](https://github.com/eduardoghi/senior-lsp/releases) trazem o binário para Linux x86_64,
+com glibc 2.34 ou mais nova, e Windows x86_64. Em outro sistema ou numa distribuição mais antiga,
+[compile a partir do código](docs/editores.md#compilar). A
 configuração do Kate e as opções que qualquer editor pode mandar estão em
 [docs/editores.md](docs/editores.md).
 

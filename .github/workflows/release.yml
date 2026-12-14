@@ -16,8 +16,8 @@ jobs:
     strategy:
       matrix:
         include:
-          # glibc, e não musl. O alocador do musl deixava a tecla 55% mais lenta, e o binário passa
-          # a pedir a glibc do runner ou mais nova, o que deixa distribuições antigas de fora.
+          # glibc, e não musl, porque o alocador do musl deixava a tecla 55% mais lenta. O binário
+          # pede a glibc 2.34 ou mais nova, conferida depois da compilação.
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             ext: ''
@@ -40,6 +40,14 @@ jobs:
       - run: rustup target add "$TARGET"
       - run: cargo test --locked
       - run: cargo build --release --locked --target "$TARGET"
+      # A versão da glibc que o binário pede vem das funções que ele usa, não da glibc do runner.
+      # Uma função nova pode subir o mínimo sem aviso e deixar distribuições de fora.
+      - name: Confere que o binário roda com a glibc 2.34
+        if: runner.os == 'Linux'
+        run: |
+          max=$(objdump -T "target/$TARGET/release/senior-lsp" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "O binário pede a $max."
+          test "$(printf '%s\n' "$max" GLIBC_2.34 | sort -V | tail -1)" = GLIBC_2.34
       - name: Separa o binário e o SHA-256
         run: |
           mkdir dist

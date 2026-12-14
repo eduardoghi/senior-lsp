@@ -28,8 +28,9 @@ formatação do recuo e do espaço dentro das linhas, inclusive ao digitar. A li
 
 Na primeira vez, a extensão baixa o binário do servidor do release do GitHub da mesma versão,
 confere o SHA-256 e guarda no armazenamento da extensão, apagando o binário das versões
-anteriores. Há binário para Linux x86_64 e Windows x86_64. Em outro sistema, compile o servidor e
-informe o caminho em `seniorLsp.server.path`.
+anteriores. Há binário para Linux x86_64, com glibc 2.34 ou mais nova, e Windows x86_64. Em outro
+sistema ou numa distribuição mais antiga, compile o servidor e informe o caminho em
+`seniorLsp.server.path`.
 
 Configurações:
 
