@@ -5,4 +5,11 @@ exclude_re = [
     # O nome que a extração gera (NovaFuncao, nNovaVariavel, aNovaVariavel) não é variável de
     # nenhum identificador do catálogo, então tirar essa conferência não muda o nome escolhido.
     "^src/server/extract\\.rs:356:\\d+: replace \\|\\| with && in Context<'_>::new_name$",
+    # O token `Whitespace` só tem espaço e tab, e os tokens cobrem o texto inteiro. Na linha vazia
+    # (`ws_len` 0), o token do começo é a quebra, um texto ou comentário de cima, ou nenhum no fim
+    # do arquivo, nunca `Whitespace`, então entrar no ramo com `>=` não gera edição.
+    "^src/format\\.rs:209:\\d+: replace > with >= in Plan::edits$",
+    # Com `ws_len` maior que 0, o espaço do começo da linha está dentro de um token que termina
+    # depois dele, e `i` é sempre menor que o número de tokens.
+    "^src/format\\.rs:213:\\d+: replace < with <= in Plan::edits$",
 ]
