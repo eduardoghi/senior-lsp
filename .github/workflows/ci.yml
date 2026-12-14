@@ -17,6 +17,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # Os alvos de fuzzing ficam num crate à parte, que o cargo test não compila.
+      - run: cargo check --manifest-path fuzz/Cargo.toml --locked
       - run: shellcheck plugin/claude-code/server/senior-lsp
 
   # O rust-version do Cargo.toml é o Rust mínimo declarado, e os outros jobs usam o stable mais
