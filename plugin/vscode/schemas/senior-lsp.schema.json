@@ -292,6 +292,9 @@
                 },
                 "SEN114": {
                     "$ref": "#/definitions/nivel"
+                },
+                "SEN115": {
+                    "$ref": "#/definitions/nivel"
                 }
             },
             "additionalProperties": false

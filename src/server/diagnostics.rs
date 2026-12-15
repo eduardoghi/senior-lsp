@@ -13,7 +13,7 @@ use super::config::Levels;
 use super::directives;
 use super::documents::Document;
 use crate::line_index::{ColumnEncoding, LineIndex};
-use crate::validate::{Check, CheckKind, Sql2Error};
+use crate::validate::{Check, CheckKind, Sql2Error, SqlMode};
 use crate::{LexErrorKind, ParseErrorKind, SyntaxKind, Tree};
 
 /// Diagnóstico ainda na posição do texto da regra, antes das diretivas, da configuração e da
@@ -413,6 +413,82 @@ fn describe_check(check: &Check, tree: &Tree, text: &str) -> (&'static str, Stri
                  nele a tabela de cada coluna do cursor (RowSet inexistente: {name})."
             ),
         ),
+        CheckKind::CursorTableNotInFrom(mode) => {
+            let column = &text[check.range];
+            let start = format!("A coluna {column} usa a tabela {name}, que não está no FROM");
+            match mode {
+                SqlMode::Sql2 => (
+                    "SEN082",
+                    format!("{start}, e o Senior SQL 2 não compila o comando."),
+                ),
+                SqlMode::Native => (
+                    "SEN115",
+                    format!(
+                        "{start}. O comando compila no SQL nativo, mas o banco recusa a coluna \
+                         na execução."
+                    ),
+                ),
+                SqlMode::Unknown => (
+                    "SEN115",
+                    format!(
+                        "{start}. Com o Senior SQL 2 o comando não compila, e no SQL nativo o \
+                         banco recusa a coluna na execução."
+                    ),
+                ),
+            }
+        }
+        CheckKind::CursorAmbiguousColumn(mode) => {
+            let field = &text[check.range];
+            // O rótulo traz cada tabela, com o apelido depois de `/` quando o FROM dá um. O
+            // cursor não aceita apelido nas colunas (RowSet inexistente), então o exemplo usa
+            // de preferência uma tabela sem apelido.
+            let tables: Vec<(&str, Option<&str>)> = name
+                .split(' ')
+                .map(|t| match t.split_once('/') {
+                    Some((table, alias)) => (table, Some(alias)),
+                    None => (t, None),
+                })
+                .collect();
+            let names: Vec<&str> = tables.iter().map(|(table, _)| *table).collect();
+            let start = format!(
+                "O campo {field} está em mais de uma tabela do FROM ({})",
+                in_words(&names.join(" "))
+            );
+            let (table, alias) = tables
+                .iter()
+                .find(|(_, alias)| alias.is_none())
+                .or(tables.first())
+                .copied()
+                .unwrap_or((name, None));
+            let fix = match alias {
+                None => format!("Escreva a tabela na frente, como {table}.{field}."),
+                Some(alias) => format!(
+                    "Escreva a tabela na frente, como {table}.{field}, e troque no comando o \
+                     apelido {alias} pelo nome da tabela, porque as colunas do cursor não aceitam \
+                     apelido de tabela."
+                ),
+            };
+            match mode {
+                SqlMode::Sql2 => (
+                    "SEN082",
+                    format!("{start}, e o Senior SQL 2 não compila a coluna sem a tabela. {fix}"),
+                ),
+                SqlMode::Native => (
+                    "SEN115",
+                    format!(
+                        "{start}. O comando compila no SQL nativo, mas o banco recusa a coluna \
+                         ambígua na execução. {fix}"
+                    ),
+                ),
+                SqlMode::Unknown => (
+                    "SEN115",
+                    format!(
+                        "{start}. Com o Senior SQL 2 o comando não compila, e no SQL nativo o \
+                         banco recusa a coluna ambígua na execução. {fix}"
+                    ),
+                ),
+            }
+        }
         CheckKind::CursorUnknownTable => (
             "SEN074",
             format!(
@@ -1121,6 +1197,96 @@ mod tests {
                  tabelas T, U e V, e elas não têm esse campo."
             )
         );
+        // A tabela fora do FROM e o campo ambíguo, pelo modo de SQL da regra.
+        let fora = |mode| message(CheckKind::CursorTableNotInFrom(mode), "A.B", "A");
+        assert_eq!(
+            fora(SqlMode::Sql2),
+            (
+                "SEN082",
+                "A coluna A.B usa a tabela A, que não está no FROM, e o Senior SQL 2 não compila \
+                 o comando."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            fora(SqlMode::Native),
+            (
+                "SEN115",
+                "A coluna A.B usa a tabela A, que não está no FROM. O comando compila no SQL \
+                 nativo, mas o banco recusa a coluna na execução."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            fora(SqlMode::Unknown),
+            (
+                "SEN115",
+                "A coluna A.B usa a tabela A, que não está no FROM. Com o Senior SQL 2 o comando \
+                 não compila, e no SQL nativo o banco recusa a coluna na execução."
+                    .to_owned()
+            )
+        );
+        // Com apelido, o exemplo prefere a tabela sem apelido, e sem ela pede para trocar o apelido.
+        assert!(
+            message(
+                CheckKind::CursorAmbiguousColumn(SqlMode::Sql2),
+                "C",
+                "T/X U"
+            )
+            .1
+            .starts_with("O campo C está em mais de uma tabela do FROM (T e U),")
+        );
+        assert!(
+            message(
+                CheckKind::CursorAmbiguousColumn(SqlMode::Sql2),
+                "C",
+                "T/X U"
+            )
+            .1
+            .ends_with("Escreva a tabela na frente, como U.C.")
+        );
+        assert!(
+            message(
+                CheckKind::CursorAmbiguousColumn(SqlMode::Native),
+                "C",
+                "T/X U/Y"
+            )
+            .1
+            .ends_with(
+                "Escreva a tabela na frente, como T.C, e troque no comando o apelido X pelo \
+                     nome da tabela, porque as colunas do cursor não aceitam apelido de tabela."
+            )
+        );
+        let ambigua = |mode| message(CheckKind::CursorAmbiguousColumn(mode), "C", "T U");
+        assert_eq!(
+            ambigua(SqlMode::Sql2),
+            (
+                "SEN082",
+                "O campo C está em mais de uma tabela do FROM (T e U), e o Senior SQL 2 não \
+                 compila a coluna sem a tabela. Escreva a tabela na frente, como T.C."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            ambigua(SqlMode::Native),
+            (
+                "SEN115",
+                "O campo C está em mais de uma tabela do FROM (T e U). O comando compila no SQL \
+                 nativo, mas o banco recusa a coluna ambígua na execução. Escreva a tabela na \
+                 frente, como T.C."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            ambigua(SqlMode::Unknown),
+            (
+                "SEN115",
+                "O campo C está em mais de uma tabela do FROM (T e U). Com o Senior SQL 2 o \
+                 comando não compila, e no SQL nativo o banco recusa a coluna ambígua na \
+                 execução. Escreva a tabela na frente, como T.C."
+                    .to_owned()
+            )
+        );
         assert_eq!(
             message(CheckKind::CursorUnknownField, "A.B", "A.B"),
             (
@@ -1385,6 +1551,12 @@ mod tests {
             CheckKind::CursorFieldNotInSelect,
             CheckKind::CursorUnknownTable,
             CheckKind::CursorUnknownFromTable,
+            CheckKind::CursorTableNotInFrom(SqlMode::Sql2),
+            CheckKind::CursorTableNotInFrom(SqlMode::Native),
+            CheckKind::CursorTableNotInFrom(SqlMode::Unknown),
+            CheckKind::CursorAmbiguousColumn(SqlMode::Sql2),
+            CheckKind::CursorAmbiguousColumn(SqlMode::Native),
+            CheckKind::CursorAmbiguousColumn(SqlMode::Unknown),
             CheckKind::CursorUnknownField,
             CheckKind::CursorColumnWithoutTable,
             CheckKind::CursorRepeatedField,
@@ -1480,6 +1652,8 @@ mod tests {
                 | CheckKind::CursorFieldNotInSelect
                 | CheckKind::CursorUnknownTable
                 | CheckKind::CursorUnknownFromTable
+                | CheckKind::CursorTableNotInFrom(_)
+                | CheckKind::CursorAmbiguousColumn(_)
                 | CheckKind::CursorUnknownField
                 | CheckKind::CursorColumnWithoutTable
                 | CheckKind::CursorRepeatedField

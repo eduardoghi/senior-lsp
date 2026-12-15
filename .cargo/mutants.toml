@@ -12,4 +12,7 @@ exclude_re = [
     # Com `ws_len` maior que 0, o espaço do começo da linha está dentro de um token que termina
     # depois dele, e `i` é sempre menor que o número de tokens.
     "^src/format\\.rs:213:\\d+: replace < with <= in Plan::edits$",
+    # As colunas do cursor são separadas por vírgula, então o trecho de uma coluna nunca começa
+    # onde o de outra acaba, e trocar `<` por `<=` na sobreposição não muda o resultado.
+    "^src/validate/sql\\.rs:2346:\\d+: replace < with <= in cursor_columns_in_every_mode$",
 ]

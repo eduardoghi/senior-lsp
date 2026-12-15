@@ -33,6 +33,15 @@ pub enum Sql2Error {
     InsertValues,
 }
 
+/// Modo do SQL da regra, pela opção que a exportação grava.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqlMode {
+    Sql2,
+    Native,
+    /// A exportação não diz o modo.
+    Unknown,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckKind {
     /// `2 * -f(1)`. Depois de `*`, `/` ou `e`, o `-` pega só o próximo token, e o resto sobra.
@@ -93,6 +102,12 @@ pub enum CheckKind {
     CursorUnknownTable,
     /// Coluna do SELECT de um cursor com uma tabela do FROM que não está no dicionário de dados.
     CursorUnknownFromTable,
+    /// Coluna do SELECT de um cursor com uma tabela na frente que não é tabela nem apelido do
+    /// FROM. O Senior SQL 2 não compila, e no SQL nativo o banco recusa na execução.
+    CursorTableNotInFrom(SqlMode),
+    /// Coluna do SELECT de um cursor sem tabela na frente que mais de uma tabela do FROM tem, com
+    /// as mesmas consequências.
+    CursorAmbiguousColumn(SqlMode),
     /// Coluna do SELECT de um cursor com um campo que a tabela não tem no dicionário de dados.
     CursorUnknownField,
     /// Coluna do SELECT de um cursor com algo depois de um espaço, como um apelido, e sem a
@@ -259,6 +274,8 @@ impl CheckKind {
                 | CheckKind::CursorFieldNotInSelect
                 | CheckKind::CursorUnknownTable
                 | CheckKind::CursorUnknownFromTable
+                | CheckKind::CursorTableNotInFrom(SqlMode::Sql2)
+                | CheckKind::CursorAmbiguousColumn(SqlMode::Sql2)
                 | CheckKind::CursorUnknownField
                 | CheckKind::CursorColumnWithoutTable
                 | CheckKind::CursorRepeatedField

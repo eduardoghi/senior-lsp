@@ -27,7 +27,7 @@ use sqlparser::ast::{
 use sqlparser::dialect::OracleDialect;
 use sqlparser::parser::Parser;
 
-use super::{Check, CheckKind};
+use super::{Check, CheckKind, SqlMode};
 use crate::dictionary::Dictionaries;
 use crate::form::Inherited;
 use crate::symbols::{DefKind, Symbols, VarType};
@@ -134,6 +134,9 @@ pub(super) struct Analysis {
     /// O que ele recusa nas colunas de um SELECT, que só vale no `ExecSql`. No cursor as colunas
     /// já são conferidas pela leitura do compilador.
     pub(super) sql2_select: Vec<Unknown>,
+    /// A coluna do SELECT com uma tabela que não está no FROM e a coluna ambígua, que no cursor
+    /// valem em todo modo de SQL, com o [`SqlMode::Unknown`] no lugar do modo da regra.
+    pub(super) cursor_columns: Vec<Unknown>,
     /// A tabela e o campo com a tabela na frente que o dicionário não tem, que no SQL nativo só
     /// falham na execução.
     pub(super) native: Vec<Unknown>,
@@ -349,7 +352,11 @@ fn compute(literal: &str, dictionaries: &Dictionaries) -> Analysis {
         selection
     });
     let mut params = params_of(&sql);
-    let (mut sql2, mut sql2_select) = match statements.as_deref() {
+    let Sql2Found {
+        command: mut sql2,
+        select_list: mut sql2_select,
+        cursor: mut cursor_columns,
+    } = match statements.as_deref() {
         Some(statements) => Sql2::check(&sql, statements, dictionaries),
         None => Default::default(),
     };
@@ -392,6 +399,9 @@ fn compute(literal: &str, dictionaries: &Dictionaries) -> Analysis {
     sql2_select
         .iter_mut()
         .for_each(|u| in_literal(&mut u.range));
+    cursor_columns
+        .iter_mut()
+        .for_each(|u| in_literal(&mut u.range));
     native.iter_mut().for_each(|u| in_literal(&mut u.range));
     Analysis {
         constants: statements.as_deref().map(constants_of).unwrap_or_default(),
@@ -401,6 +411,7 @@ fn compute(literal: &str, dictionaries: &Dictionaries) -> Analysis {
         params,
         sql2,
         sql2_select,
+        cursor_columns,
         native,
     }
 }
@@ -820,7 +831,9 @@ const JOIN_WORDS: [&str; 7] = ["INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATUR
 /// passa o comando por um segundo leitor antes de separar as colunas, e esse leitor não aceita
 /// JOIN, cobra que as tabelas do FROM existam, procura nelas cada nome do WHERE, inclusive o das
 /// subconsultas, e só aceita no ORDER BY o que está no SELECT. No SQL nativo nada disso é
-/// conferido na compilação. Todos os casos foram conferidos no ERP.
+/// conferido na compilação. Todos os casos foram conferidos no ERP. Nas colunas do SELECT ele
+/// também separa a tabela que não está no FROM e o campo ambíguo, que no cursor valem nos dois
+/// modos, porque o banco também os recusa.
 ///
 /// Só é conferido o que foi testado. Uma construção fora disso, como o `CASE` no WHERE ou uma
 /// subconsulta com junção, deixa o WHERE sem conferência.
@@ -829,33 +842,48 @@ struct Sql2<'a> {
     dictionaries: &'a Dictionaries,
     /// As tabelas de cada consulta aberta, da de fora para a de dentro.
     scopes: Vec<Vec<FromTable<'a>>>,
+    /// Se os nomes são das colunas do SELECT, onde também se procura o que vale para o cursor.
+    projection: bool,
     found: Vec<Unknown>,
 }
 
+/// O que [`Sql2::check`] acha num SQL.
+#[derive(Default)]
+struct Sql2Found {
+    /// O que o comando tem de errado fora das colunas do SELECT.
+    command: Vec<Unknown>,
+    /// O que as colunas do SELECT têm, como o `ExecSql` acusa.
+    select_list: Vec<Unknown>,
+    /// A coluna com uma tabela que não está no FROM e a coluna ambígua, que no cursor valem nos
+    /// dois modos de SQL. Saem com o [`SqlMode::Unknown`], que o cursor troca pelo da regra.
+    cursor: Vec<Unknown>,
+}
+
 impl<'a> Sql2<'a> {
-    /// O que o comando tem de errado e, à parte, o que as colunas de um SELECT têm.
-    fn check(
-        sql: &'a str,
-        statements: &[Statement],
-        dictionaries: &'a Dictionaries,
-    ) -> (Vec<Unknown>, Vec<Unknown>) {
+    fn check(sql: &'a str, statements: &[Statement], dictionaries: &'a Dictionaries) -> Sql2Found {
         let mut sql2 = Sql2 {
             sql,
             dictionaries,
             scopes: Vec::new(),
+            projection: false,
             found: Vec::new(),
         };
         let mut select_list = Vec::new();
+        let mut cursor = Vec::new();
         match statements {
             [Statement::Query(query)] => {
                 let SetExpr::Select(select) = query.body.as_ref() else {
                     return Default::default();
                 };
                 if select.from.iter().any(|from| !from.joins.is_empty()) {
-                    return (sql2.join().into_iter().collect(), Vec::new());
+                    return Sql2Found {
+                        command: sql2.join().into_iter().collect(),
+                        ..Default::default()
+                    };
                 }
                 if sql2.filtered(&select.from, select.selection.as_ref()) {
                     let checked = sql2.found.len();
+                    sql2.projection = true;
                     for item in &select.projection {
                         if let SelectItem::UnnamedExpr(expr)
                         | SelectItem::ExprWithAlias { expr, .. } = item
@@ -863,7 +891,15 @@ impl<'a> Sql2<'a> {
                             sql2.value(expr);
                         }
                     }
-                    select_list = sql2.found.split_off(checked);
+                    sql2.projection = false;
+                    (cursor, select_list) =
+                        sql2.found.split_off(checked).into_iter().partition(|u| {
+                            matches!(
+                                u.kind,
+                                CheckKind::CursorTableNotInFrom(_)
+                                    | CheckKind::CursorAmbiguousColumn(_)
+                            )
+                        });
                     sql2.order_by(query, select);
                     sql2.group_by(select);
                 }
@@ -873,7 +909,11 @@ impl<'a> Sql2<'a> {
             [Statement::Insert(insert)] => sql2.insert(insert),
             _ => {}
         }
-        (sql2.found, select_list)
+        Sql2Found {
+            command: sql2.found,
+            select_list,
+            cursor,
+        }
     }
 
     /// Abre as tabelas de um comando e confere o WHERE dele. Uma construção do WHERE que não
@@ -1152,6 +1192,8 @@ impl<'a> Sql2<'a> {
         };
         let tables = self.tables(&select.from)?;
         self.scopes.push(tables);
+        // Os nomes da subconsulta não são colunas do cursor, mesmo dentro de uma delas.
+        let projection = std::mem::replace(&mut self.projection, false);
         let walked = (|| {
             for item in &select.projection {
                 match item {
@@ -1167,6 +1209,7 @@ impl<'a> Sql2<'a> {
                 None => Some(()),
             }
         })();
+        self.projection = projection;
         self.scopes.pop();
         walked
     }
@@ -1184,24 +1227,49 @@ impl<'a> Sql2<'a> {
                 .is_some_and(|f| f.iter().any(|f| f.name.eq_ignore_ascii_case(name)))
         };
         let Some(table) = table else {
-            let mut tables = self.scopes.iter().flatten();
+            let tables = self.scopes.iter().flatten();
             if tables.clone().any(|t| t.fields.is_none()) {
                 return;
             }
-            let holders = tables.by_ref().filter(|t| has(t, &name)).count();
+            let holders: Vec<&FromTable> = tables.filter(|t| has(t, &name)).collect();
             // A posição só é calculada quando há o que acusar, porque ela percorre a linha.
-            let kind = if holders == 0 {
+            let kind = if holders.is_empty() {
                 CheckKind::Sql2UnknownSymbol
-            } else if holders > 1 && self.scopes.len() == 1 {
+            } else if holders.len() > 1 && self.scopes.len() == 1 {
                 CheckKind::Sql2AmbiguousField
             } else {
                 return;
             };
             let range = self.range(field, field);
+            if self.projection && kind == CheckKind::Sql2AmbiguousField {
+                // Cada tabela, com o apelido depois de `/` quando o FROM dá um.
+                let label = holders
+                    .iter()
+                    .map(|t| match &t.alias {
+                        Some(alias) => format!("{}/{alias}", t.name),
+                        None => t.name.clone(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let kind = CheckKind::CursorAmbiguousColumn(SqlMode::Unknown);
+                self.push(kind, range.clone(), label);
+            }
             self.push(kind, range, name);
             return;
         };
         let qualifier = table.value.to_uppercase();
+        // A tabela com apelido escrita pelo nome não foi testada no cursor e fica de fora.
+        let outside = || {
+            !self
+                .scopes
+                .iter()
+                .flatten()
+                .any(|t| t.name == qualifier || t.alias.as_deref() == Some(qualifier.as_str()))
+        };
+        if self.projection && outside() {
+            let kind = CheckKind::CursorTableNotInFrom(SqlMode::Unknown);
+            self.push(kind, self.range(table, field), qualifier.clone());
+        }
         let owner = self.scopes.iter().rev().flatten().find(|t| match &t.alias {
             Some(alias) => *alias == qualifier,
             None => t.name == qualifier,
@@ -2249,7 +2317,47 @@ pub(super) fn cursor_sql(
     }
     senior_sql2(scope, &analysis, range, false, checks);
     native_sql(scope, &analysis, range, true, checks);
+    cursor_columns_in_every_mode(scope, &analysis, range, checks);
     parameters(scope, first_uses, &analysis, range, checks);
+}
+
+/// A coluna do SELECT do cursor com uma tabela que não está no FROM e a coluna sem tabela que mais
+/// de uma tabela do FROM tem. Com o Senior SQL 2 o comando não compila. No SQL nativo a leitura
+/// das colunas aceita as duas, e o banco recusa na execução. Fica de fora a coluna que a leitura
+/// das colunas já acusou como erro de compilação. O campo só do dicionário de teste não conta,
+/// porque compila na base de teste.
+fn cursor_columns_in_every_mode(
+    scope: &super::types::Scope,
+    analysis: &Analysis,
+    range: text_size::TextRange,
+    checks: &mut Vec<Check>,
+) {
+    let mode = match scope.inherited.senior_sql2 {
+        Some(true) => SqlMode::Sql2,
+        Some(false) => SqlMode::Native,
+        None => SqlMode::Unknown,
+    };
+    let at = |offset: usize| range.start() + text_size::TextSize::new(offset as u32);
+    let reported = |u: &Unknown| {
+        analysis
+            .unknown
+            .iter()
+            .filter(|o| o.kind.is_error())
+            .any(|o| o.range.start < u.range.end && u.range.start < o.range.end)
+    };
+    for unknown in analysis.cursor_columns.iter().filter(|u| !reported(u)) {
+        let kind = match unknown.kind {
+            CheckKind::CursorTableNotInFrom(_) => CheckKind::CursorTableNotInFrom(mode),
+            CheckKind::CursorAmbiguousColumn(_) => CheckKind::CursorAmbiguousColumn(mode),
+            kind => kind,
+        };
+        checks.push(Check {
+            kind,
+            range: text_size::TextRange::new(at(unknown.range.start), at(unknown.range.end)),
+            name: None,
+            label: unknown.label.clone(),
+        });
+    }
 }
 
 /// O que o Senior SQL 2 recusa no SQL do literal em `range`, quando a regra o usa. No `ExecSql`
@@ -2862,10 +2970,11 @@ mod tests {
         };
         let found = |sql: &str, dictionaries: &Dictionaries| -> Vec<(CheckKind, String)> {
             let statements = Parser::parse_sql(&OracleDialect {}, sql).unwrap();
-            let (found, select_list) = Sql2::check(sql, &statements, dictionaries);
+            let found = Sql2::check(sql, &statements, dictionaries);
             found
+                .command
                 .into_iter()
-                .chain(select_list)
+                .chain(found.select_list)
                 .map(|u| (u.kind, sql[u.range].to_owned()))
                 .collect()
         };
@@ -3015,6 +3124,55 @@ mod tests {
                 (Sql2OrderBy, "Z".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn colunas_do_cursor_so_no_select_de_fora() {
+        use crate::tbs::{Dictionary, Table};
+        // A tabela fora do FROM e o campo ambíguo valem para as colunas do SELECT de fora. Os
+        // nomes de uma subconsulta, inclusive no WHERE dela, ficam com as conferências do
+        // Senior SQL 2.
+        let table = |name: &str, fields: &[&str]| Table {
+            name: name.to_owned(),
+            fields: fields
+                .iter()
+                .map(|f| Field {
+                    name: (*f).to_owned(),
+                    ..Field::default()
+                })
+                .collect(),
+            ..Table::default()
+        };
+        let dictionaries = Dictionaries {
+            production: Some(Arc::new(Dictionary {
+                tables: vec![table("T", &["A", "B"]), table("U", &["A", "C"])],
+                ..Dictionary::default()
+            })),
+            test: None,
+        };
+        let cursor = |sql: &str| -> Vec<(CheckKind, String)> {
+            let statements = Parser::parse_sql(&OracleDialect {}, sql).unwrap();
+            Sql2::check(sql, &statements, &dictionaries)
+                .cursor
+                .into_iter()
+                .map(|u| (u.kind, sql[u.range].to_owned()))
+                .collect()
+        };
+        use CheckKind::*;
+        assert_eq!(
+            cursor("SELECT Z.A, A FROM T, U WHERE T.A = U.A"),
+            [
+                (CursorTableNotInFrom(SqlMode::Unknown), "Z.A".to_owned()),
+                (CursorAmbiguousColumn(SqlMode::Unknown), "A".to_owned())
+            ]
+        );
+        for sql in [
+            "SELECT T.B, (SELECT MAX(U.C) FROM U WHERE U.A = Z.A) FROM T",
+            "SELECT T.B, (SELECT MAX(Z.C) FROM U) FROM T",
+            "SELECT T.B FROM T WHERE T.A IN (SELECT Z.A FROM U)",
+        ] {
+            assert_eq!(cursor(sql), [], "{sql}");
+        }
     }
 
     #[test]

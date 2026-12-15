@@ -59,7 +59,7 @@ Cada diagnóstico tem um código fixo. O SEN061 e o SEN063 trazem também o outr
 | SEN079 | erro | `:variavel` no SQL de um cursor ou de um `ExecSql` que ainda não foi definida nem usada na regra, só na regra comum |
 | SEN080 | erro | JOIN no SQL de um cursor, na regra que usa o Senior SQL 2 |
 | SEN081 | erro | tabela do SQL de um cursor, de um `ExecSql` ou de um `ExecSqlEx` que não está no dicionário de dados, na regra que usa o Senior SQL 2 |
-| SEN082 | erro | nome do WHERE, do valor do SET, dos valores do INSERT ou das colunas do SELECT do `ExecSql` que não é campo das tabelas do comando, ou que mais de uma delas tem, e campo do SET, do INSERT ou do GROUP BY que a tabela não tem, na regra que usa o Senior SQL 2 |
+| SEN082 | erro | nome do WHERE, do valor do SET, dos valores do INSERT ou das colunas do SELECT do `ExecSql` que não é campo das tabelas do comando, ou que mais de uma delas tem, campo do SET, do INSERT ou do GROUP BY que a tabela não tem, e coluna do SELECT do cursor com uma tabela que não está no FROM ou sem tabela e com um campo que mais de uma tabela do FROM tem, na regra que usa o Senior SQL 2 |
 | SEN083 | erro | campo do ORDER BY de um cursor ou de um SELECT no `ExecSql` que não está no SELECT, na regra que usa o Senior SQL 2 |
 | SEN084 | erro | INSERT com a quantidade de valores diferente da de campos, na regra que usa o Senior SQL 2 |
 | SEN085 | aviso | `enquanto ()` com a condição vazia, que o compilador trata como verdadeira, sem `Pare`, `VaPara`, `Cancel` nem outra saída no bloco |
@@ -92,6 +92,7 @@ Cada diagnóstico tem um código fixo. O SEN061 e o SEN063 trazem também o outr
 | SEN112 | dica | tamanho de tabela acima de 65535, que o ERP guarda em 16 bits |
 | SEN113 | aviso | `TABELA.Campo` de uma tabela que os identificadores da diretiva `senior-lsp-identificador` não expõem |
 | SEN114 | aviso | gravação num campo de tabela exposta pelo identificador que o ERP não lê de volta, ou campo que a tabela não tem no dicionário de dados |
+| SEN115 | aviso | coluna do SELECT do cursor com uma tabela que não está no FROM, ou sem tabela e com um campo que mais de uma tabela do FROM tem, na regra que usa o SQL nativo ou sem o modo na exportação. Compila no SQL nativo, e o banco recusa na execução. Com o Senior SQL 2 é o SEN082 |
 
 O SEN068 e o SEN070 saem como dica, que o editor mostra esmaecendo o nome. Um nome citado dentro de um texto
 conta como usado, porque o SQL lê a variável como `:nome` e algumas regras passam o nome da
@@ -106,6 +107,8 @@ campos do que a tabela tem, o que precisa do dicionário de dados. Na tela e no 
 não sai, pelo mesmo motivo do SEN068.
 
 O SQL nativo vai para o banco como está, e a tabela ou o campo que não existe só para na execução. Ele é o do `SQL_DefinirComando` com `SQL_UsarSQLSenior2(x, 0)` e, na regra que não usa o Senior SQL 2, o do cursor e do `ExecSql`. Na regra sem a opção na exportação o modo não é conhecido, e o SEN086 e o SEN087 não saem no cursor nem no `ExecSql`. No cursor fica de fora o que o SEN074 e o SEN075 já acusaram.
+
+A coluna do SELECT do cursor com uma tabela que não está no FROM, ou sem tabela e com um campo que mais de uma tabela do FROM tem, passa pela leitura das colunas do compilador, que só confere a tabela escrita e procura a coluna sem tabela na primeira do FROM. Com o Senior SQL 2 o comando não compila (SEN082). No SQL nativo ele compila, e o banco recusa a coluna na execução (SEN115). Sem o modo na exportação sai o SEN115, que cita os dois casos. A tabela fora do FROM é conferida também sem o dicionário de dados, e a coluna ambígua precisa dele para todas as tabelas do FROM. A tabela com apelido escrita pelo nome fica de fora, e a coluna que o SEN074 ou o SEN075 já acusaram não sai de novo.
 
 As conferências de tabela, cursor e lista usam a definição que a regra tem. Com o nome vindo de outra
 regra da tela, só valem as que não dependem das colunas, do tamanho ou dos campos. A lista de outra regra

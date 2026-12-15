@@ -40,7 +40,7 @@ pub(crate) const SYNTAX: [&str; 17] = [
 ];
 
 /// Códigos que uma diretiva pode esconder, os do validador e os do servidor.
-pub(crate) const SUPPRESSIBLE: [&str; 69] = [
+pub(crate) const SUPPRESSIBLE: [&str; 70] = [
     "SEN040", "SEN041", "SEN042", "SEN043", "SEN044", "SEN045", "SEN046", "SEN047", "SEN048",
     "SEN049", "SEN050", "SEN051", "SEN052", "SEN053", "SEN054", "SEN055", "SEN060", "SEN061",
     "SEN062", "SEN063", "SEN064", "SEN065", "SEN066", "SEN067", "SEN068", "SEN069", "SEN070",
@@ -48,7 +48,7 @@ pub(crate) const SUPPRESSIBLE: [&str; 69] = [
     "SEN082", "SEN083", "SEN084", "SEN085", "SEN086", "SEN087", "SEN088", "SEN089", "SEN090",
     "SEN091", "SEN092", "SEN093", "SEN094", "SEN095", "SEN096", "SEN097", "SEN098", "SEN099",
     "SEN100", "SEN101", "SEN102", "SEN103", "SEN104", "SEN105", "SEN106", "SEN107", "SEN108",
-    "SEN109", "SEN110", "SEN111", "SEN112", "SEN113", "SEN114",
+    "SEN109", "SEN110", "SEN111", "SEN112", "SEN113", "SEN114", "SEN115",
 ];
 
 /// O código existe e pode ser escondido por uma diretiva. Espera o código em maiúsculas.

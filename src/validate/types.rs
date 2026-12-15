@@ -559,6 +559,7 @@ fn is_relational(tree: &Tree, node: NodeId) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::validate::CheckKind::{self, *};
+    use crate::validate::SqlMode;
 
     /// Sem o aviso de definição sem uso, porque os exemplos definem mais do que usam.
     fn checks(text: &str) -> Vec<(CheckKind, &str)> {
@@ -1264,8 +1265,189 @@ mod tests {
         ] {
             assert!(checks(sql).is_empty(), "{sql}");
         }
-        // Sem dicionário não há o que conferir.
-        assert!(super::super::tests::checks(&cursor("SELECT X.Y, Z FROM W")).is_empty());
+        // Sem dicionário só a tabela fora do FROM é conferida, porque ela não depende dele.
+        assert!(super::super::tests::checks(&cursor("SELECT W.Y, Z FROM W")).is_empty());
+        assert_eq!(
+            super::super::tests::checks(&cursor("SELECT X.Y, Z FROM W")),
+            [(CursorTableNotInFrom(SqlMode::Unknown), "X.Y")]
+        );
+    }
+
+    #[test]
+    fn coluna_do_cursor_com_tabela_fora_do_from_ou_ambigua() {
+        // Erro com o Senior SQL 2 e aviso no SQL nativo e no modo desconhecido. No ERP, com o
+        // Senior SQL 2 o comando não compila, e no SQL nativo compila.
+        let regra = |sql: &str| {
+            format!(
+                "definir cursor c; definir numero n;\nc.SQL \"{sql}\";\nc.AbrirCursor();\n\
+                 n = c.CodFil;\nn = c.CodEmp;\nc.FecharCursor();"
+            )
+        };
+        let checks = |text: &str, modo: Option<bool>, dicionario: bool| {
+            let tree = crate::parse(text).unwrap();
+            let symbols = crate::symbols::Symbols::build(&tree, text);
+            let mut inherited = crate::form::Inherited::default();
+            if dicionario {
+                inherited.dictionaries = dicionarios_com_filial();
+            }
+            inherited.senior_sql2 = modo;
+            let rule = crate::builtins::Context::Rule;
+            crate::validate::validate(&tree, &symbols, text, rule, &inherited)
+                .into_iter()
+                .filter(|c| !matches!(c.kind, CursorFieldNotInSelect | CursorColumnUnused))
+                .map(|c| (c.kind, text[c.range].to_owned(), c.label))
+                .collect::<Vec<_>>()
+        };
+        let modos = [
+            (Some(true), SqlMode::Sql2),
+            (Some(false), SqlMode::Native),
+            (None, SqlMode::Unknown),
+        ];
+        let fora = regra("SELECT E070FIL.CodFil FROM E070EMP WHERE E070EMP.CodEmp = 1");
+        let ambigua = regra("SELECT CodEmp FROM E070EMP, E070FIL WHERE E070EMP.CodEmp = 1");
+        for (modo, esperado) in modos {
+            let label = |l: &str| Some(l.to_owned());
+            assert_eq!(
+                checks(&fora, modo, true),
+                [(
+                    CursorTableNotInFrom(esperado),
+                    "E070FIL.CodFil".to_owned(),
+                    label("E070FIL")
+                )],
+                "{modo:?}"
+            );
+            // A tabela fora do FROM não depende do dicionário.
+            assert_eq!(
+                checks(&fora, modo, false),
+                [(
+                    CursorTableNotInFrom(esperado),
+                    "E070FIL.CodFil".to_owned(),
+                    label("E070FIL")
+                )],
+                "{modo:?}"
+            );
+            assert_eq!(
+                checks(&ambigua, modo, true),
+                [(
+                    CursorAmbiguousColumn(esperado),
+                    "CodEmp".to_owned(),
+                    label("E070EMP E070FIL")
+                )],
+                "{modo:?}"
+            );
+            // A ambiguidade precisa dos campos de todas as tabelas do FROM.
+            assert!(checks(&ambigua, modo, false).is_empty(), "{modo:?}");
+            for sql in [
+                // A tabela e o apelido do FROM.
+                "SELECT E070FIL.CodFil FROM E070EMP, E070FIL WHERE E070EMP.CodEmp = 1",
+                "SELECT F.CodFil, E.CodEmp FROM E070EMP E, E070FIL F WHERE E.CodEmp = 1",
+                // O campo com a tabela na frente e o que só uma tabela tem.
+                "SELECT E070EMP.CodEmp FROM E070EMP, E070FIL WHERE E070EMP.CodEmp = 1",
+                // A tabela com apelido escrita pelo nome não foi testada no ERP.
+                "SELECT E070EMP.CodEmp FROM E070EMP E WHERE E.CodEmp = 1",
+                // O nome do WHERE não é coluna do cursor.
+                "SELECT E070EMP.CodEmp FROM E070EMP WHERE E070FIL.CodFil = 1",
+            ] {
+                let found = checks(&regra(sql), modo, true);
+                assert!(
+                    !found.iter().any(|(k, ..)| matches!(
+                        k,
+                        CursorTableNotInFrom(_) | CursorAmbiguousColumn(_)
+                    )),
+                    "{modo:?} {sql}: {found:?}"
+                );
+            }
+            // A coluna que a leitura das colunas já recusa não sai de novo, como o campo que a
+            // tabela não tem e a função, lida como tabela.
+            for (sql, kind, trecho) in [
+                (
+                    "SELECT E070FIL.Xpto FROM E070EMP",
+                    CursorUnknownField,
+                    "E070FIL.Xpto",
+                ),
+                (
+                    "SELECT MAX(E070FIL.CodFil) FROM E070EMP",
+                    CursorUnknownTable,
+                    "MAX(E070FIL",
+                ),
+            ] {
+                let found = checks(&regra(sql), modo, true);
+                assert_eq!(
+                    found
+                        .iter()
+                        .map(|(k, t, _)| (*k, t.as_str()))
+                        .filter(|(k, _)| !matches!(k, Sql2UnknownSymbol))
+                        .collect::<Vec<_>>(),
+                    [(kind, trecho)],
+                    "{modo:?} {sql}"
+                );
+            }
+        }
+        // O erro de outra coluna não esconde a tabela fora do FROM.
+        for (modo, esperado) in modos {
+            let found = checks(
+                &regra("SELECT E070EMP.Xpto, E070FIL.CodFil FROM E070EMP"),
+                modo,
+                true,
+            );
+            let kinds: Vec<_> = found.iter().map(|(k, t, _)| (*k, t.as_str())).collect();
+            assert_eq!(
+                kinds,
+                [
+                    (CursorUnknownField, "E070EMP.Xpto"),
+                    (CursorTableNotInFrom(esperado), "E070FIL.CodFil")
+                ],
+                "{modo:?}"
+            );
+        }
+        // O campo que só o dicionário de teste tem compila na base de teste, e não esconde a
+        // tabela fora do FROM.
+        for (modo, esperado) in modos {
+            let found = checks(&regra("SELECT E070EMP.USU_Nova FROM E070FIL"), modo, true);
+            let kinds: Vec<_> = found.iter().map(|(k, t, _)| (*k, t.as_str())).collect();
+            assert_eq!(
+                kinds,
+                [
+                    (OnlyInTest, "E070EMP.USU_Nova"),
+                    (CursorTableNotInFrom(esperado), "E070EMP.USU_Nova")
+                ],
+                "{modo:?}"
+            );
+        }
+        // Com apelido no FROM, o rótulo leva o apelido de cada tabela depois de `/`.
+        let apelidos = regra("SELECT CodEmp FROM E070EMP E, E070FIL WHERE E.CodEmp = 1");
+        assert_eq!(
+            checks(&apelidos, Some(true), true),
+            [(
+                CursorAmbiguousColumn(SqlMode::Sql2),
+                "CodEmp".to_owned(),
+                Some("E070EMP/E E070FIL".to_owned())
+            )]
+        );
+        // A coluna sem tabela que só a segunda tabela tem continua com o SEN075 nos dois modos.
+        let segunda = regra("SELECT CodFil FROM E070EMP, E070FIL WHERE E070EMP.CodEmp = 1");
+        for (modo, _) in modos {
+            assert_eq!(
+                checks(&segunda, modo, true),
+                [(
+                    CursorUnknownField,
+                    "CodFil".to_owned(),
+                    Some("E070EMP.CODFIL".to_owned())
+                )],
+                "{modo:?}"
+            );
+        }
+        // O `ExecSql` continua com o texto do Senior SQL 2 e sem conferência no modo nativo.
+        let exec = "ExecSql \"SELECT E070FIL.CodFil FROM E070EMP WHERE E070EMP.CodEmp = 1\";";
+        assert_eq!(
+            checks(exec, Some(true), true),
+            [(
+                Sql2UnknownSymbol,
+                "E070FIL.CodFil".to_owned(),
+                Some("E070FIL.CODFIL".to_owned())
+            )]
+        );
+        assert!(checks(exec, Some(false), true).is_empty());
     }
 
     #[test]
