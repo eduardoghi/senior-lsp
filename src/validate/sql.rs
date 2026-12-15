@@ -435,6 +435,8 @@ impl Piece {
 struct Reading {
     /// A primeira tabela do FROM.
     table: Piece,
+    /// O nome de cada tabela do FROM, a primeira palavra entre as vírgulas.
+    from_tables: Vec<String>,
     /// O que fica entre as vírgulas do SELECT ao FROM, em maiúsculas fora de aspas.
     columns: Vec<Piece>,
     /// O que vem depois do `ORDER BY`, em maiúsculas, ou vazio.
@@ -491,6 +493,15 @@ fn compiler_columns(sql: &str) -> Option<Reading> {
     let limit = find(b"WHERE")
         .or_else(|| find(b"ORDER BY"))
         .unwrap_or(upper.len());
+    let from_tables = upper
+        .get(after..limit)
+        .unwrap_or_default()
+        .split(|&b| b == b',')
+        .filter_map(|part| {
+            let word = part.split(|&b| b <= b' ').find(|w| !w.is_empty())?;
+            Some(String::from_utf8_lossy(word).into_owned())
+        })
+        .collect();
     let table = if after < limit {
         let stop = memchr::memchr(b',', &upper[after..limit]).map_or(limit, |i| after + i);
         let (start, end) = trimmed(&upper, after, stop);
@@ -537,6 +548,7 @@ fn compiler_columns(sql: &str) -> Option<Reading> {
     let order_by = find(b"ORDER BY").map_or(upper.len(), |at| at + "ORDER BY".len());
     Some(Reading {
         table,
+        from_tables,
         columns,
         order_by: String::from_utf8_lossy(&upper[order_by..]).into_owned(),
     })
@@ -592,7 +604,8 @@ fn looks_constant(column: &str) -> bool {
 /// compilador recusa com `RowSet inexistente` e `Campo inexistente na tabela/view`. Cada coluna é
 /// conferida como o compilador a lê, pelo [`compiler_columns`]. O que vem antes do primeiro ponto
 /// é a tabela, e por isso um apelido de tabela ou uma função com `TABELA.CAMPO` dentro são lidos
-/// como uma tabela que não existe. A coluna sem ponto é procurada na primeira tabela do FROM. Com
+/// como uma tabela que não existe. A tabela do FROM que o dicionário não tem sai à parte, porque a
+/// explicação é outra. A coluna sem ponto é procurada na primeira tabela do FROM. Com
 /// algo depois de um espaço, como um apelido, só vale o que vem antes dele. O `*`, o WHERE e o
 /// ORDER BY ficam de fora, porque o compilador só os confere quando a regra usa o Senior SQL 2.
 ///
@@ -675,8 +688,13 @@ fn unknown_columns(
                 } else {
                     range
                 };
+                let in_from = !qualified || reading.from_tables.iter().any(|t| t == table);
                 unknown.push(Unknown {
-                    kind: CheckKind::CursorUnknownTable,
+                    kind: if in_from {
+                        CheckKind::CursorUnknownFromTable
+                    } else {
+                        CheckKind::CursorUnknownTable
+                    },
                     range,
                     label: Some(table.split_whitespace().collect::<Vec<_>>().join(" ")),
                 });
@@ -2230,7 +2248,12 @@ fn senior_sql2(
     // A tabela do FROM que as colunas do cursor já acusaram não sai de novo. No `ExecSql` as
     // colunas não passam por aquela leitura, então nada foi acusado antes.
     let reported = |u: &Unknown| {
-        let twice = |o: &Unknown| o.kind == CheckKind::CursorUnknownTable && o.range == u.range;
+        let twice = |o: &Unknown| {
+            matches!(
+                o.kind,
+                CheckKind::CursorUnknownTable | CheckKind::CursorUnknownFromTable
+            ) && o.range == u.range
+        };
         u.kind == CheckKind::Sql2UnknownTable && analysis.unknown.iter().any(twice)
     };
     let select_list = analysis.sql2_select.iter().filter(|_| exec);
@@ -2272,8 +2295,10 @@ fn native_sql(
                     .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
                 let same_kind = matches!(
                     (o.kind, u.kind),
-                    (CheckKind::CursorUnknownTable, CheckKind::NativeUnknownTable)
-                        | (CheckKind::CursorUnknownField, CheckKind::NativeUnknownField)
+                    (
+                        CheckKind::CursorUnknownTable | CheckKind::CursorUnknownFromTable,
+                        CheckKind::NativeUnknownTable
+                    ) | (CheckKind::CursorUnknownField, CheckKind::NativeUnknownField)
                 );
                 (o.range.start < u.range.end && u.range.start < o.range.end)
                     || (same_kind && same_name)

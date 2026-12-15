@@ -51,7 +51,7 @@ Cada diagnóstico tem um código fixo. O SEN061 e o SEN063 trazem também o outr
 | SEN071 | aviso | instruções depois de `Pare`, `Continue`, `Cancel`, `Cancelar` ou `VaPara` no mesmo bloco, que nunca executam |
 | SEN072 | aviso | diretiva `senior-lsp-*` mal escrita, como sem código, com código que não existe ou de erro de sintaxe, e `senior-lsp-enable` sem `senior-lsp-disable` antes |
 | SEN073 | aviso | diretiva que não escondeu nenhum diagnóstico do código citado |
-| SEN074 | erro | coluna do SELECT de um cursor com uma tabela que não está no dicionário de dados, como um apelido de tabela ou uma função |
+| SEN074 | erro | coluna do SELECT de um cursor com uma tabela que não está no dicionário de dados, seja uma tabela do FROM, um apelido de tabela ou uma função |
 | SEN075 | erro | coluna do SELECT de um cursor com um campo que a tabela não tem no dicionário de dados |
 | SEN076 | dica | coluna do SELECT de um cursor que a regra não lê, ou `*` de que ela só lê parte dos campos, só na regra comum |
 | SEN077 | erro | coluna do SELECT de um cursor com apelido ou `DISTINCT` e sem a tabela na frente |

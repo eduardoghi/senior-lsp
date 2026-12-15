@@ -810,7 +810,7 @@ mod tests {
             (
                 Some(false),
                 cursor("SELECT Xpto FROM E999XYZ"),
-                vec![(CursorUnknownTable, e())],
+                vec![(CursorUnknownFromTable, e())],
             ),
             (
                 Some(false),
@@ -820,7 +820,7 @@ mod tests {
             (
                 Some(false),
                 cursor("SELECT Xpto FROM E999XYZ WHERE Xpto IN (SELECT A FROM E999XYZ)"),
-                vec![(CursorUnknownTable, e())],
+                vec![(CursorUnknownFromTable, e())],
             ),
             (
                 Some(false),
@@ -830,7 +830,7 @@ mod tests {
             (
                 Some(true),
                 cursor("SELECT Xpto FROM E999XYZ"),
-                vec![(CursorUnknownTable, e())],
+                vec![(CursorUnknownFromTable, e())],
             ),
             (
                 Some(true),
@@ -840,7 +840,7 @@ mod tests {
             (
                 Some(true),
                 cursor("SELECT Xpto FROM E999XYZ WHERE Xpto IN (SELECT A FROM E999XYZ)"),
-                vec![(CursorUnknownTable, e()), (Sql2UnknownTable, e())],
+                vec![(CursorUnknownFromTable, e()), (Sql2UnknownTable, e())],
             ),
             (
                 Some(true),
@@ -1128,7 +1128,7 @@ mod tests {
         let cursor = "definir cursor c;\nc.SQL \"SELECT E999XXX.A FROM E999XXX\";";
         assert_eq!(
             checks(cursor, Some(false)),
-            [par(CursorUnknownTable, "E999XXX")]
+            [par(CursorUnknownFromTable, "E999XXX")]
         );
     }
 
@@ -1161,7 +1161,7 @@ mod tests {
         );
         assert_eq!(
             checks_com_dicionario(&duas),
-            [(CursorUnknownTable, "T"), (AlfaAndNumber, "c.CodEmp")]
+            [(CursorUnknownFromTable, "T"), (AlfaAndNumber, "c.CodEmp")]
         );
         // O * junto com o mesmo campo de outra tabela repete o nome.
         assert_eq!(
@@ -1169,7 +1169,10 @@ mod tests {
                 "SELECT *, T.CodEmp FROM E070EMP, T",
                 "n = c.CodEmp;"
             )),
-            [(CursorUnknownTable, "T"), (CursorRepeatedField, "T.CodEmp")]
+            [
+                (CursorUnknownFromTable, "T"),
+                (CursorRepeatedField, "T.CodEmp")
+            ]
         );
         // Campo fora do SELECT, mesmo existindo na tabela.
         let fora = cursor("SELECT CodEmp FROM E070EMP", "aTxt = c.NomEmp;");
@@ -1201,7 +1204,7 @@ mod tests {
         // A coluna sem tabela é procurada na primeira tabela do FROM, e o erro fica nela.
         assert_eq!(
             checks("SELECT CodEmp FROM E999XXX, E070EMP WHERE 1 = 1"),
-            um(CursorUnknownTable, "E999XXX")
+            um(CursorUnknownFromTable, "E999XXX")
         );
         assert_eq!(
             checks("SELECT CodEmp, Nome FROM E070EMP"),
@@ -1235,6 +1238,39 @@ mod tests {
         }
         // Sem dicionário não há o que conferir.
         assert!(super::super::tests::checks(&cursor("SELECT X.Y, Z FROM W")).is_empty());
+    }
+
+    #[test]
+    fn tabela_do_from_fora_do_dicionario_e_apelido() {
+        let cursor = |sql: &str| format!("definir cursor c;\nc.SQL \"{sql}\";");
+        let checks = |sql: &str| -> Vec<(CheckKind, std::string::String)> {
+            checks_com_dicionario(&cursor(sql))
+                .into_iter()
+                .map(|(kind, text)| (kind, text.to_owned()))
+                .collect()
+        };
+        // A tabela do FROM que o dicionário não tem, com ou sem a tabela na coluna.
+        assert_eq!(
+            checks("SELECT E999XXX.A FROM E999XXX"),
+            [(CursorUnknownFromTable, "E999XXX".to_owned())]
+        );
+        assert_eq!(
+            checks("SELECT A FROM E999XXX E"),
+            [(CursorUnknownFromTable, "E999XXX".to_owned())]
+        );
+        assert_eq!(
+            checks("SELECT E070EMP.CodEmp, E999XXX.A FROM E070EMP, E999XXX WHERE 1 = 1"),
+            [(CursorUnknownFromTable, "E999XXX".to_owned())]
+        );
+        // O apelido e a função continuam com a explicação deles.
+        assert_eq!(
+            checks("SELECT E.CodEmp FROM E070EMP E"),
+            [(CursorUnknownTable, "E".to_owned())]
+        );
+        assert_eq!(
+            checks("SELECT MAX(E070EMP.CodEmp) FROM E070EMP"),
+            [(CursorUnknownTable, "MAX(E070EMP".to_owned())]
+        );
     }
 
     #[test]

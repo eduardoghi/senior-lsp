@@ -386,6 +386,13 @@ fn describe_check(check: &Check, tree: &Tree, text: &str) -> (&'static str, Stri
                 &text[check.range]
             ),
         ),
+        CheckKind::CursorUnknownFromTable => (
+            "SEN074",
+            format!(
+                "A tabela {name} do FROM não está no dicionário de dados, e o compilador confere \
+                 nele a tabela de cada coluna do cursor (RowSet inexistente: {name})."
+            ),
+        ),
         CheckKind::CursorUnknownTable => (
             "SEN074",
             format!(
@@ -1059,6 +1066,15 @@ mod tests {
             )
         );
         assert_eq!(
+            message(CheckKind::CursorUnknownFromTable, "T", "T"),
+            (
+                "SEN074",
+                "A tabela T do FROM não está no dicionário de dados, e o compilador confere nele a \
+                 tabela de cada coluna do cursor (RowSet inexistente: T)."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
             message(CheckKind::CursorUnknownField, "A.B", "A.B"),
             (
                 "SEN075",
@@ -1321,6 +1337,7 @@ mod tests {
             CheckKind::NativeUnknownField,
             CheckKind::CursorFieldNotInSelect,
             CheckKind::CursorUnknownTable,
+            CheckKind::CursorUnknownFromTable,
             CheckKind::CursorUnknownField,
             CheckKind::CursorColumnWithoutTable,
             CheckKind::CursorRepeatedField,
@@ -1415,6 +1432,7 @@ mod tests {
                 | CheckKind::NativeUnknownField
                 | CheckKind::CursorFieldNotInSelect
                 | CheckKind::CursorUnknownTable
+                | CheckKind::CursorUnknownFromTable
                 | CheckKind::CursorUnknownField
                 | CheckKind::CursorColumnWithoutTable
                 | CheckKind::CursorRepeatedField

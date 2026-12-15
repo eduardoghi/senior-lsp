@@ -123,6 +123,7 @@ pub(super) fn suggestion(check: &Check, doc: &Document) -> Option<(text_size::Te
             (name, range, found.to_owned())
         }
         CheckKind::CursorUnknownTable
+        | CheckKind::CursorUnknownFromTable
         | CheckKind::Sql2UnknownTable
         | CheckKind::CommandSql2(Sql2Error::UnknownTable) => {
             let dictionaries = &doc.inherited.dictionaries;

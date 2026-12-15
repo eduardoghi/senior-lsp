@@ -91,6 +91,8 @@ pub enum CheckKind {
     /// Coluna do SELECT de um cursor com uma tabela que não está no dicionário de dados, como um
     /// apelido de tabela.
     CursorUnknownTable,
+    /// Coluna do SELECT de um cursor com uma tabela do FROM que não está no dicionário de dados.
+    CursorUnknownFromTable,
     /// Coluna do SELECT de um cursor com um campo que a tabela não tem no dicionário de dados.
     CursorUnknownField,
     /// Coluna do SELECT de um cursor com algo depois de um espaço, como um apelido, e sem a
@@ -256,6 +258,7 @@ impl CheckKind {
                 | CheckKind::CursorConstantColumn
                 | CheckKind::CursorFieldNotInSelect
                 | CheckKind::CursorUnknownTable
+                | CheckKind::CursorUnknownFromTable
                 | CheckKind::CursorUnknownField
                 | CheckKind::CursorColumnWithoutTable
                 | CheckKind::CursorRepeatedField

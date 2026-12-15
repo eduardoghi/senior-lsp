@@ -52,8 +52,8 @@ de um caractere fica sem tipo, porque o compilador aceita ele como texto e como 
 
 O SELECT de um cursor (`cur.SQL "..."`) também é conferido com o dicionário, do jeito que o
 compilador confere ao compilar a regra. Ele lê o que vem antes do primeiro ponto de cada coluna
-como tabela ou visão, e por isso recusa apelido de tabela e função (SEN074). A coluna sem tabela é
-procurada na primeira tabela do FROM (SEN075).
+como tabela ou visão, e por isso recusa apelido de tabela, função e tabela do FROM que o dicionário
+não tem (SEN074). A coluna sem tabela é procurada na primeira tabela do FROM (SEN075).
 
 O compilador confere mais quando a regra usa o Senior SQL 2. Ele não aceita JOIN (SEN080), cobra
 que as tabelas do FROM existam (SEN081), procura nelas cada nome do WHERE (SEN082) e só aceita no
