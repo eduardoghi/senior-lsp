@@ -983,7 +983,7 @@ pub fn path_from_uri(uri: &str) -> Option<PathBuf> {
 
 /// URI `file://` de um caminho local. A URI do arquivo aberto e a do mesmo arquivo lido do disco
 /// precisam ser iguais, porque o servidor compara as duas como texto e responde com elas. Vale a
-/// URI com que o editor abriu o arquivo, guardada pelo [`remember_client_uri`], e sem ela a forma
+/// URI com que o editor abriu o arquivo, guardada pelo `remember_client_uri`, e sem ela a forma
 /// que o VS Code manda.
 pub fn uri_from_path(path: &Path) -> String {
     let opened = CLIENT_URIS

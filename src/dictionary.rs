@@ -1,11 +1,11 @@
 //! Dicionários de dados configurados, o de produção e o de teste.
 //!
 //! Cada `.tbs` é lido na primeira consulta e fica em memória. Depois, uma thread confere a data
-//! do arquivo a cada [`RECHECK`] e lê de novo o que mudou. O arquivo costuma estar num
-//! compartilhamento de rede, e a conferência fora da thread principal não trava a digitação quando
-//! a rede está lenta ou o compartilhamento caiu. O `.tbs` só muda numa atualização do ERP ou numa
-//! customização no CBDS, e para não esperar a conferência há o [`reload`]. Um arquivo que não pôde
-//! ser lido fica registrado com a data, para não tentar de novo a cada consulta.
+//! do arquivo a cada cinco minutos (`RECHECK`) e lê de novo o que mudou. O arquivo costuma estar
+//! num compartilhamento de rede, e a conferência fora da thread principal não trava a digitação
+//! quando a rede está lenta ou o compartilhamento caiu. O `.tbs` só muda numa atualização do ERP
+//! ou numa customização no CBDS, e para não esperar a conferência há o [`reload`]. Um arquivo que
+//! não pôde ser lido fica registrado com a data, para não tentar de novo a cada consulta.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
@@ -127,7 +127,7 @@ pub fn set_path(test: bool, path: Option<PathBuf>) -> bool {
 }
 
 /// Os dicionários configurados, lendo o arquivo na primeira vez. Depois disso a consulta não toca
-/// no disco, e quem confere se o arquivo mudou é a thread do [`watch`].
+/// no disco, e quem confere se o arquivo mudou é a thread do `watch`.
 pub fn current() -> Dictionaries {
     WATCHER.call_once(|| {
         // Sem a thread, o dicionário fica como foi lido até o servidor reiniciar ou o `reload`.
