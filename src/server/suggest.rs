@@ -166,7 +166,7 @@ pub(super) fn suggestion(check: &Check, doc: &Document) -> Option<(text_size::Te
                 &doc.symbols,
                 text,
                 &doc.inherited.dictionaries,
-                check.label.as_deref()?,
+                check.label.as_deref()?.split('|').next()?,
             )?;
             let found = closest(written, columns.iter().map(|(name, _)| name.as_str()))?;
             (written, check.range, found.to_owned())

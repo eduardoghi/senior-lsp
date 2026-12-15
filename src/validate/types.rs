@@ -613,6 +613,34 @@ mod tests {
         }
     }
 
+    /// O [`dicionarios`] com a `E070FIL`, que tem `CodEmp` e `CodFil`.
+    fn dicionarios_com_filial() -> crate::dictionary::Dictionaries {
+        use crate::tbs::{Field, FieldKind, FieldType, Table};
+        let field = |name: &str| Field {
+            name: name.to_owned(),
+            ty: FieldType {
+                kind: FieldKind::Number,
+                size: 4,
+                decimals: 0,
+                enumeration: None,
+                base: None,
+            },
+            ..Field::default()
+        };
+        let filial = Table {
+            name: "E070FIL".to_owned(),
+            fields: vec![field("CodEmp"), field("CodFil")],
+            ..Table::default()
+        };
+        let mut dicionarios = dicionarios();
+        for dicionario in [&mut dicionarios.production, &mut dicionarios.test] {
+            let mut tabelas = dicionario.as_deref().unwrap().clone();
+            tabelas.tables.push(filial.clone());
+            *dicionario = Some(std::sync::Arc::new(tabelas));
+        }
+        dicionarios
+    }
+
     fn checks_com_dicionario(text: &str) -> Vec<(CheckKind, &str)> {
         let tree = crate::parse(text).unwrap();
         let symbols = crate::symbols::Symbols::build(&tree, text);
@@ -1238,6 +1266,40 @@ mod tests {
         }
         // Sem dicionário não há o que conferir.
         assert!(super::super::tests::checks(&cursor("SELECT X.Y, Z FROM W")).is_empty());
+    }
+
+    #[test]
+    fn campo_fora_do_cursor_com_asterisco_leva_a_tabela() {
+        // O rótulo do SEN055 leva o cursor e, depois de `|`, as tabelas cujos campos o `*` traz.
+        let rotulos = |sql: &str| {
+            let text = format!(
+                "definir cursor c; definir numero n;\nc.SQL \"{sql}\";\nc.AbrirCursor();\n\
+                 n = c.Xpto;\nc.FecharCursor();"
+            );
+            let tree = crate::parse(&text).unwrap();
+            let symbols = crate::symbols::Symbols::build(&tree, &text);
+            let mut inherited = crate::form::Inherited::default();
+            inherited.dictionaries = dicionarios_com_filial();
+            let rule = crate::builtins::Context::Rule;
+            crate::validate::validate(&tree, &symbols, &text, rule, &inherited)
+                .into_iter()
+                .filter(|c| c.kind == CursorFieldNotInSelect)
+                .map(|c| c.label.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rotulos("SELECT CodEmp FROM E070EMP"), ["C"]);
+        assert_eq!(rotulos("SELECT * FROM E070EMP"), ["C|E070EMP"]);
+        assert_eq!(
+            rotulos("SELECT *, E070FIL.CodFil FROM E070EMP, E070FIL"),
+            ["C|E070EMP"]
+        );
+        // A mesma tabela de dois SQL do cursor aparece uma vez.
+        assert_eq!(
+            rotulos("SELECT * FROM E070EMP\";\nc.SQL \"SELECT * FROM E070EMP WHERE CodEmp = 1"),
+            ["C|E070EMP"]
+        );
+        // A tabela do `*` que o dicionário não tem deixa o cursor sem conferência.
+        assert!(rotulos("SELECT * FROM E999XXX").is_empty());
     }
 
     #[test]

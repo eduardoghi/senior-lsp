@@ -1821,6 +1821,8 @@ pub(super) struct Sources {
 struct ColumnSet {
     list: Vec<Column>,
     by_name: FxHashMap<String, usize>,
+    /// As tabelas cujos campos vieram de um `*`.
+    stars: Vec<String>,
 }
 
 impl ColumnSet {
@@ -1871,10 +1873,12 @@ impl Sources {
                         .map(|lit| analysis(&text[lit], dictionaries));
                     // Os campos do cursor são os que o compilador monta, e não as colunas que o
                     // banco devolveria. A coluna com apelido, por exemplo, não vira campo.
-                    let columns = analysis
-                        .as_ref()
-                        .and_then(|a| a.selection.as_ref()?.fields.as_deref());
-                    merge(&mut sources.cursors, cursor, columns);
+                    let selection = analysis.as_ref().and_then(|a| a.selection.as_ref());
+                    let columns = selection.and_then(|s| s.fields.as_deref());
+                    let star = selection
+                        .and_then(|s| s.star.as_ref())
+                        .map(|s| s.table.as_str());
+                    merge(&mut sources.cursors, cursor, columns, star);
                 }
                 SyntaxKind::CallStmt => {
                     let Some((callee, args)) = call(tree, text, node) else {
@@ -1943,11 +1947,17 @@ impl Sources {
             && columns.get(&field).is_none()
             && let Some(name) = tree.children(node).nth(1)
         {
+            // As tabelas do `*` vão depois de `|`, para a mensagem dizer de onde vêm os campos.
+            let label = if columns.stars.is_empty() {
+                cursor.clone()
+            } else {
+                format!("{cursor}|{}", columns.stars.join(" "))
+            };
             checks.push(Check {
                 kind: CheckKind::CursorFieldNotInSelect,
                 range: tree.text_range(name),
                 name: None,
-                label: Some(cursor.clone()),
+                label: Some(label),
             });
         }
         Some((cursor, field))
@@ -2087,7 +2097,12 @@ impl ColumnUses {
 
 /// Junta as colunas de mais um SQL às que o cursor ou objeto já tem. Um SQL desconhecido deixa
 /// tudo desconhecido, e o mesmo nome com tipos diferentes fica sem tipo.
-fn merge(map: &mut FxHashMap<String, Option<ColumnSet>>, key: String, columns: Option<&[Column]>) {
+fn merge(
+    map: &mut FxHashMap<String, Option<ColumnSet>>,
+    key: String,
+    columns: Option<&[Column]>,
+    star: Option<&str>,
+) {
     let entry = map.entry(key).or_insert_with(|| Some(ColumnSet::default()));
     let (Some(known), Some(columns)) = (entry.as_mut(), columns) else {
         *entry = None;
@@ -2095,6 +2110,11 @@ fn merge(map: &mut FxHashMap<String, Option<ColumnSet>>, key: String, columns: O
     };
     for column in columns {
         known.add(column);
+    }
+    if let Some(star) = star
+        && !known.stars.iter().any(|s| s == star)
+    {
+        known.stars.push(star.to_owned());
     }
 }
 
@@ -2481,10 +2501,7 @@ mod tests {
             name: name.to_owned(),
             ty,
         };
-        let mut set = ColumnSet {
-            list: Vec::new(),
-            by_name: Default::default(),
-        };
+        let mut set = ColumnSet::default();
         set.add(&column("A", Some(VarType::Numero)));
         set.add(&column("B", Some(VarType::Alfa)));
         set.add(&column("A", Some(VarType::Numero)));

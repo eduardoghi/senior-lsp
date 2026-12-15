@@ -230,6 +230,15 @@ fn severity_of(kind: CheckKind) -> DiagnosticSeverity {
     }
 }
 
+/// Nomes separados por espaço, por extenso, como `A`, `A e B` e `A, B e C`.
+fn in_words(names: &str) -> String {
+    let names: Vec<&str> = names.split(' ').collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} e {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
 fn describe_check(check: &Check, tree: &Tree, text: &str) -> (&'static str, String) {
     let name = match (check.name, &check.label) {
         (Some(node), _) => &text[tree.text_range(node)],
@@ -378,14 +387,25 @@ fn describe_check(check: &Check, tree: &Tree, text: &str) -> (&'static str, Stri
                 ),
             )
         }
-        CheckKind::CursorFieldNotInSelect => (
-            "SEN055",
-            format!(
-                "O campo {} não está no SELECT do cursor {name} (Erro na variável de registro, \
-                 falta \"campo ou operação não existem\").",
-                &text[check.range]
-            ),
-        ),
+        CheckKind::CursorFieldNotInSelect => {
+            // O rótulo é o cursor e, depois de `|`, as tabelas cujos campos o `*` traz.
+            let (cursor, stars) = name.split_once('|').unwrap_or((name, ""));
+            let field = &text[check.range];
+            let erp = "(Erro na variável de registro, falta \"campo ou operação não existem\")";
+            let message = if stars.is_empty() {
+                format!("O campo {field} não está no SELECT do cursor {cursor} {erp}.")
+            } else {
+                let (tables, has) = match stars.split_once(' ') {
+                    None => (format!("da tabela {stars}"), "ela não tem"),
+                    Some(_) => (format!("das tabelas {}", in_words(stars)), "elas não têm"),
+                };
+                format!(
+                    "O campo {field} não está no cursor {cursor} {erp}. O * do SELECT traz os \
+                     campos {tables}, e {has} esse campo."
+                )
+            };
+            ("SEN055", message)
+        }
         CheckKind::CursorUnknownFromTable => (
             "SEN074",
             format!(
@@ -1042,6 +1062,13 @@ mod tests {
     }
 
     #[test]
+    fn nomes_por_extenso() {
+        assert_eq!(in_words("A"), "A");
+        assert_eq!(in_words("A B"), "A e B");
+        assert_eq!(in_words("A B C"), "A, B e C");
+    }
+
+    #[test]
     fn mensagens_das_colunas_do_cursor() {
         let text = "c.SQL \"SELECT A.B, C FROM T\";";
         let tree = crate::parse(text).unwrap();
@@ -1072,6 +1099,26 @@ mod tests {
                 "A tabela T do FROM não está no dicionário de dados, e o compilador confere nele a \
                  tabela de cada coluna do cursor (RowSet inexistente: T)."
                     .to_owned()
+            )
+        );
+        // O campo do cursor com `*` diz a tabela de onde vêm os campos.
+        let erp = "(Erro na variável de registro, falta \"campo ou operação não existem\")";
+        assert_eq!(
+            message(CheckKind::CursorFieldNotInSelect, "C", "CUR").1,
+            format!("O campo C não está no SELECT do cursor CUR {erp}.")
+        );
+        assert_eq!(
+            message(CheckKind::CursorFieldNotInSelect, "C", "CUR|T").1,
+            format!(
+                "O campo C não está no cursor CUR {erp}. O * do SELECT traz os campos da tabela \
+                 T, e ela não tem esse campo."
+            )
+        );
+        assert_eq!(
+            message(CheckKind::CursorFieldNotInSelect, "C", "CUR|T U V").1,
+            format!(
+                "O campo C não está no cursor CUR {erp}. O * do SELECT traz os campos das \
+                 tabelas T, U e V, e elas não têm esse campo."
             )
         );
         assert_eq!(

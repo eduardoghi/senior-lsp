@@ -36,7 +36,7 @@ Cada diagnóstico tem um código fixo. O SEN061 e o SEN063 trazem também o outr
 | SEN052 | erro | chamada a uma função que não existe no ERP nem no arquivo |
 | SEN053 | erro | constante num parâmetro `end` |
 | SEN054 | erro | constante entre as colunas do SELECT de um cursor |
-| SEN055 | erro | campo do cursor que não está no SELECT dele |
+| SEN055 | erro | campo do cursor que não está no SELECT dele nem na tabela do `*` |
 | SEN060 | aviso | `e` ou `ou` seguido de `-`, que não grava o valor da atribuição |
 | SEN061 | aviso | comando depois do bloco de uma função, que ainda faz parte dela |
 | SEN062 | aviso | `funcao` com um bloco de outra função ainda aberto |
