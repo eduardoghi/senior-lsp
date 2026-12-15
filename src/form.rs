@@ -469,10 +469,8 @@ impl Form {
             if self.rules.get(path).is_some_and(|(read, _)| *read == now) {
                 continue;
             }
-            let defs = fs::read(path)
-                .ok()
-                .and_then(|b| crate::cp1252::decode(&b))
-                .map(|text| Arc::new(RuleDefs::of(Arc::from(text))));
+            let defs =
+                crate::auxiliary::rule(path).map(|text| Arc::new(RuleDefs::of(Arc::from(text))));
             self.rules.insert(path.clone(), (now, defs));
             changed = true;
         }
@@ -535,9 +533,7 @@ impl Form {
             let uses = match self.uses.get(path) {
                 Some((read, uses)) if *read == now => uses.clone(),
                 _ => {
-                    let uses = fs::read(path)
-                        .ok()
-                        .and_then(|b| crate::cp1252::decode(&b))
+                    let uses = crate::auxiliary::rule(path)
                         .map(|text| Arc::new(RuleUses::of(Arc::from(text))));
                     self.uses.insert(path.clone(), (now, uses.clone()));
                     uses
@@ -674,9 +670,7 @@ pub fn uses_senior_sql2(rule: &Path) -> Option<bool> {
         for name in RULE_OPTIONS {
             let path = dir.join(name);
             watch.add(&path);
-            mode = fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            mode = crate::auxiliary::json_value(&path)
                 .and_then(|json| json.get("useSQLSenior2")?.as_bool());
             if mode.is_some() {
                 break;
@@ -719,13 +713,7 @@ fn list_rules(root: &Path, watch: &mut Watch) -> Vec<PathBuf> {
         push(&table, watch);
         let definition = table.join("definition.json");
         watch.add(&definition);
-        let listed = fs::read(definition)
-            .ok()
-            .and_then(|b| {
-                std::string::String::from_utf8(b.clone())
-                    .ok()
-                    .or_else(|| crate::cp1252::decode(&b))
-            })
+        let listed = crate::auxiliary::json_text(&definition)
             .unwrap_or_default()
             .to_lowercase();
         let actions_at = listed.find("\"actions\"").unwrap_or(listed.len());
@@ -769,10 +757,8 @@ fn position(order: &[PathBuf], rule: &Path) -> Option<usize> {
 
 /// Subpastas, sem seguir link simbólico, em ordem alfabética sem diferença de caixa.
 fn subdirs(dir: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<_> = fs::read_dir(dir)
+    let mut out: Vec<_> = crate::auxiliary::entries(dir)
         .into_iter()
-        .flatten()
-        .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
         .collect();
@@ -836,10 +822,8 @@ fn form_fields(
     };
     add(root.join("fields").join("definition.json"), "", watch);
     watch.add(&root.join("tables"));
-    let mut tables: Vec<_> = fs::read_dir(root.join("tables"))
+    let mut tables: Vec<_> = crate::auxiliary::entries(&root.join("tables"))
         .into_iter()
-        .flatten()
-        .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
         .collect();
@@ -855,11 +839,7 @@ fn form_fields(
 }
 
 fn read_json(path: &Path) -> Option<Arc<str>> {
-    let bytes = fs::read(path).ok()?;
-    match std::string::String::from_utf8(bytes) {
-        Ok(t) => Some(t.into()),
-        Err(e) => crate::cp1252::decode(e.as_bytes()).map(Into::into),
-    }
+    crate::auxiliary::json_text(path).map(Into::into)
 }
 
 /// Tabela de destino de cada ligação da interface, pelo nome da ligação em maiúsculas. Cada
@@ -1162,10 +1142,8 @@ pub(crate) fn form_dir(rule: &Path) -> Option<PathBuf> {
 
 /// Nome do arquivo de regra na pasta, sem diferença de caixa. `rule.txt` se não houver.
 fn rule_file(dir: &Path) -> String {
-    fs::read_dir(dir)
+    crate::auxiliary::entries(dir)
         .into_iter()
-        .flatten()
-        .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .find(|n| n.eq_ignore_ascii_case("rule.txt"))
         .unwrap_or_else(|| "rule.txt".to_owned())

@@ -260,12 +260,7 @@ impl PortParam {
 
 /// Lê o `Port.json`, que o gerenciador grava em cp1252.
 fn parse_port(json: &Path) -> Option<Port> {
-    let bytes = std::fs::read(json).ok()?;
-    let text = match std::str::from_utf8(&bytes) {
-        Ok(t) => t.to_owned(),
-        Err(_) => crate::cp1252::decode(&bytes)?,
-    };
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let json = crate::auxiliary::json_value(json)?;
     let description = json["description"].as_str().unwrap_or_default().to_owned();
     Some(Port {
         description,
@@ -300,9 +295,8 @@ fn params(list: &serde_json::Value) -> Vec<PortParam> {
 
 /// Entrada da pasta com o nome, sem diferenciar maiúsculas, como o ERP e o Windows.
 fn child(dir: &Path, name: &str) -> Option<PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
+    crate::auxiliary::entries(dir)
+        .into_iter()
         .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))
         .map(|e| e.path())
 }

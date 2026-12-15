@@ -568,3 +568,146 @@ fn erro_ao_escrever_a_saida() {
         );
     }
 }
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Cópia das regras fictícias numa pasta temporária, para estragar um arquivo.
+fn copia(name: &str) -> Temp {
+    let temp = Temp::new(name);
+    copy_dir(&fixtures(), &temp.0);
+    temp
+}
+
+/// Byte que o cp1252 não usa e que não é UTF-8, no fim do arquivo.
+fn estraga(path: &Path) {
+    let mut bytes = std::fs::read(path).unwrap();
+    bytes.extend_from_slice(b"\x81\r\n");
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// O arquivo que monta o contexto de outro e não pôde ser lido deixa a checagem incompleta, mesmo
+/// quando o arquivo conferido foi lido.
+#[test]
+fn arquivo_auxiliar_do_contexto_que_nao_pode_ser_lido() {
+    let casos = [
+        // A regra do formulário, de onde vem a função que a ação usa.
+        (
+            "Formulários SGI/interface/F1/rule.txt",
+            "Formulários SGI/interface/F1/actions/A1/rule.txt",
+        ),
+        // As funções do modelo, numa regra separada.
+        (
+            "Modelos/M1.GER/regras/Base_Structure.SFunctionRule.txt",
+            "Modelos/M1.GER/regras/Cabecalho.Campo01.SOnPrint.txt",
+        ),
+        // Outro JSON do modelo.
+        (
+            "Modelos/M1.GER/Base_Structure.json",
+            "Modelos/M1.GER/Cabecalho.json",
+        ),
+    ];
+    for (auxiliar, conferido) in casos {
+        let temp = copia("auxiliar");
+        estraga(&temp.0.join(auxiliar));
+        incompleto(
+            &temp.0,
+            &[conferido],
+            &format!("{auxiliar}: não pôde ser lido"),
+        );
+    }
+    // A opção do Senior SQL 2 que não dá para ler deixa o modo da regra desconhecido.
+    let temp = copia("opcoes");
+    std::fs::write(temp.0.join("Regras/SS2/General_Infos.json"), "{ quebrado").unwrap();
+    incompleto(
+        &temp.0,
+        &["Regras/SS2/Rule.txt"],
+        "Regras/SS2/General_Infos.json: não pôde ser lido",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn arquivo_auxiliar_sem_permissao() {
+    let temp = copia("auxiliar-permissao");
+    let options = temp.0.join("Regras/SS2/General_Infos.json");
+    if !sem_leitura(&options) {
+        return;
+    }
+    incompleto(
+        &temp.0,
+        &["Regras/SS2/Rule.txt"],
+        "Regras/SS2/General_Infos.json: não pôde ser lido",
+    );
+}
+
+/// JSON do contexto com a codificação certa e a sintaxe errada, conferido sozinho e na pasta
+/// inteira. O editor segue com o que conseguir tirar dele, e a checagem fica incompleta.
+#[test]
+fn json_do_contexto_com_sintaxe_invalida() {
+    let casos = [
+        // Outro JSON do modelo, que na pasta também é um dos arquivos conferidos.
+        (
+            "Modelos/M1.GER/Base_Structure.json",
+            "Modelos/M1.GER/Cabecalho.json",
+        ),
+        // A definição da tabela do formulário, que dá a ordem das ações.
+        (
+            "Formulários SGI/interface/F1/tables/T1/definition.json",
+            "Formulários SGI/interface/F1/actions/A1/rule.txt",
+        ),
+        // A definição dos campos do formulário.
+        (
+            "Formulários SGI/interface/F1/fields/definition.json",
+            "Formulários SGI/interface/F1/actions/A1/rule.txt",
+        ),
+    ];
+    for (auxiliar, conferido) in casos {
+        for caminhos in [&[conferido][..], &[]] {
+            let temp = copia("sintaxe");
+            let path = temp.0.join(auxiliar);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "{ \"name\": \"ação\", ").unwrap();
+            incompleto(
+                &temp.0,
+                caminhos,
+                &format!("{auxiliar}: não pôde ser lido (JSON inválido"),
+            );
+        }
+    }
+}
+
+/// Cada arquivo do contexto com problema aparece uma vez, mesmo usado por vários arquivos
+/// conferidos.
+#[test]
+fn arquivo_do_contexto_aparece_uma_vez() {
+    let temp = copia("uma-vez");
+    let modelo = temp.0.join("Modelos/M1.GER");
+    std::fs::write(modelo.join("Base_Structure.json"), "{ \"a\": ").unwrap();
+    std::fs::write(modelo.join("Rodape.json"), "{ \"b\": ").unwrap();
+    let output = run_in(&temp.0, &["check", "--formato", "json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let falhas: Vec<String> = json(&output)["falhas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["caminho"].as_str().unwrap().replace('\\', "/"))
+        .collect();
+    assert_eq!(
+        falhas,
+        [
+            "Modelos/M1.GER/Base_Structure.json",
+            "Modelos/M1.GER/Rodape.json"
+        ]
+    );
+}

@@ -6,8 +6,9 @@
 //!
 //! O código de saída é 0 sem diagnóstico no nível do `--falhar-em`, 1 com algum, e 2 quando a
 //! checagem não rodou por inteiro, como com argumento inválido, caminho que não existe, pasta ou
-//! arquivo que não pôde ser lido, dicionário que não carregou, `senior-lsp.json` com problema,
-//! arquivo que ficou fora da análise ou saída que não pôde ser escrita. O 2 vale mais que o 1.
+//! arquivo que não pôde ser lido, inclusive os que montam o contexto de outro, dicionário que não
+//! carregou, `senior-lsp.json` com problema, arquivo que ficou fora da análise ou saída que não
+//! pôde ser escrita. O 2 vale mais que o 1.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -510,6 +511,22 @@ fn check(args: &Args, cwd: &Path) -> Report {
             ),
         });
     }
+    // O arquivo do contexto que não pôde ser lido aparece uma vez, e não aparece quando é um dos
+    // arquivos conferidos e a análise dele já deu o problema. O conferido que foi analisado, como
+    // um JSON do modelo com a sintaxe errada, não tem problema próprio e a falha aparece.
+    let checked: HashSet<PathBuf> = results
+        .iter()
+        .filter(|r| !matches!(r.outcome, Outcome::Analyzed(_)))
+        .map(|r| r.path.clone())
+        .collect();
+    let mut auxiliary: Vec<(PathBuf, String, PathBuf)> = Vec::new();
+    for result in &results {
+        for (path, reason) in &result.auxiliary {
+            if !checked.contains(path) && !auxiliary.iter().any(|(p, _, _)| p == path) {
+                auxiliary.push((path.clone(), reason.clone(), result.path.clone()));
+            }
+        }
+    }
     for result in results {
         let shown_path = shown(cwd, &result.path);
         let problem = |message: String| Problem {
@@ -542,6 +559,15 @@ fn check(args: &Args, cwd: &Path) -> Report {
                 .problems
                 .push(problem("ficou fora da análise".to_owned())),
         }
+    }
+    for (path, reason, user) in auxiliary {
+        report.problems.push(Problem {
+            path: Some(shown(cwd, &path)),
+            message: format!(
+                "não pôde ser lido ({reason}), e a análise de {} seguiu sem ele",
+                shown(cwd, &user)
+            ),
+        });
     }
     report.files.sort_by(|a, b| a.path.cmp(&b.path));
     report

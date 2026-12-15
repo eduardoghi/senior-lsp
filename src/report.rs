@@ -296,10 +296,9 @@ fn build(
     mut cache: Option<&mut ModelFiles>,
 ) -> Model {
     let mut out = Model::default();
-    let mut files: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
+    let entries = crate::auxiliary::entries(dir);
+    let mut files: Vec<_> = entries
+        .iter()
         .map(|e| e.path())
         .filter(|p| {
             p.extension()
@@ -307,18 +306,14 @@ fn build(
         })
         .collect();
     files.sort();
-    let rules_dir = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .find(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .eq_ignore_ascii_case("regras")
-                && e.path().is_dir()
-        });
+    let rules_dir = entries.iter().find(|e| {
+        e.file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case("regras")
+            && e.path().is_dir()
+    });
     let mut separated: Vec<_> = rules_dir
-        .map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .map(|d| crate::auxiliary::entries(&d.path()))
         .into_iter()
         .flatten()
         .map(|e| e.path())
@@ -383,13 +378,16 @@ fn file_scan(
     {
         return scan.clone();
     }
-    let scan = std::fs::read(path)
-        .ok()
-        .and_then(|b| match String::from_utf8(b) {
-            Ok(t) => Some(t),
-            Err(e) => crate::cp1252::decode(e.as_bytes()),
-        })
-        .map(|text| std::sync::Arc::new(read(text)));
+    // A regra separada também passa por aqui, e só o JSON tem a sintaxe conferida.
+    let text = if path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("json"))
+    {
+        crate::auxiliary::json_text(path)
+    } else {
+        crate::auxiliary::json(path)
+    };
+    let scan = text.map(|text| std::sync::Arc::new(read(text)));
     if let (Some(cache), Some(now)) = (cache, now) {
         cache.insert(path.to_path_buf(), (now, scan.clone()));
     }
@@ -1088,6 +1086,22 @@ mod tests {
         assert_eq!(model(&section, "{}").senior_sql2, Some(true));
         std::fs::write(&options, r#"{"report_type": 1, "sql_senior2": "false"}"#).unwrap();
         assert_eq!(model(&section, "{}").senior_sql2, Some(false));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn regras_separadas_so_na_pasta_regras() {
+        let base = std::env::temp_dir().join(format!("senior-lsp-regras-{}", std::process::id()));
+        let dir = base.join("Modelos/M1.GER");
+        // Um arquivo chamado `regras` no lugar da pasta das regras separadas. Sem outra pasta, que
+        // a ordem da listagem poderia pôr antes dele.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("regras"), "").unwrap();
+        let json = dir.join("A.json");
+        std::fs::write(&json, "{}").unwrap();
+        let (model, failures) = crate::auxiliary::collecting(|| model_uncached(&json, "{}"));
+        assert!(model.rules.is_empty());
+        assert!(failures.is_empty(), "{failures:?}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

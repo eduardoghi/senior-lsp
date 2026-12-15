@@ -46,6 +46,16 @@ interno e saída que não pôde ser escrita inteira, como num disco cheio ou num
 antes do fim. O motivo vai para o stderr, e no JSON e no SARIF também vai na saída. Os outros
 arquivos são conferidos do mesmo jeito.
 
+Também sai com 2 quando um arquivo que monta o contexto de outro existe e não pôde ser lido ou é um
+JSON com a sintaxe errada, como a regra do formulário SGI de onde vêm as funções de uma ação, outro
+JSON ou uma regra separada do modelo, o `General_Infos.json` com a opção do Senior SQL 2 e o
+`Port.json` de um web service. O editor segue sem ele, e os diagnósticos da regra que dependia dele
+podem estar errados, como uma função do formulário acusada como inexistente. O arquivo que não
+existe não conta. Também não contam como erro de sintaxe os dois caracteres de controle que a
+exportação grava sem escape dentro dos textos dos modelos e o ERP lê, o DC1 (U+0011) no fim do
+`database_id` e o NUL como texto inteiro de um `val_str`. Qualquer outro caractere de controle
+dentro de um texto é erro.
+
 ## Posições
 
 Linha e coluna começam em 1. A coluna conta caracteres, como uma pessoa conta e como o editor

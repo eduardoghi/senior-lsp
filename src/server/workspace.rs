@@ -163,6 +163,9 @@ pub(super) struct FileResult {
     pub(super) path: PathBuf,
     pub(super) uri: Option<Uri>,
     pub(super) outcome: Outcome,
+    /// Arquivos do contexto, como as outras regras do formulário, que não puderam ser lidos na
+    /// análise deste. O servidor segue sem eles, e a checagem pela linha de comando acusa.
+    pub(super) auxiliary: Vec<crate::auxiliary::Failure>,
 }
 
 /// Roda a análise de um arquivo segurando o pânico e o erro dela, para um arquivo que o servidor não
@@ -301,24 +304,32 @@ fn analyze_model(
             Err(reason) => unreadable.push((file, reason)),
         }
     }
-    let result = |file: &ModelFile, outcome| FileResult {
+    let result = |file: &ModelFile, outcome, auxiliary| FileResult {
         path: file.path.clone(),
         uri: file.uri.clone(),
         outcome,
+        auxiliary,
     };
-    let built = first.map(|(file, json)| {
-        isolated(|| {
-            #[cfg(test)]
-            if json.contains(super::tests::PANIC) {
-                panic!("pânico de teste");
-            }
-            let model = crate::report::model_uncached(&file.path, &json);
-            let inherited = super::documents::model_inherited(&model);
-            Ok((model, inherited))
+    // O que falhou na montagem do modelo vale para todos os arquivos dele.
+    let (built, model_failures) = crate::auxiliary::collecting(|| {
+        first.map(|(file, json)| {
+            isolated(|| {
+                #[cfg(test)]
+                if json.contains(super::tests::PANIC) {
+                    panic!("pânico de teste");
+                }
+                // Os outros arquivos do modelo têm a sintaxe conferida na leitura, e este já foi lido.
+                if file.uri.as_ref().is_some_and(|uri| !is_report_rule(uri)) {
+                    crate::auxiliary::json_syntax(&file.path, &json);
+                }
+                let model = crate::report::model_uncached(&file.path, &json);
+                let inherited = super::documents::model_inherited(&model);
+                Ok((model, inherited))
+            })
         })
     });
     for file in files {
-        let outcome = {
+        let (outcome, mut auxiliary) = crate::auxiliary::collecting(|| {
             if let Some((_, reason)) = unreadable.iter().find(|(f, _)| std::ptr::eq(*f, file)) {
                 Outcome::Unreadable(reason.clone())
             } else if let Some(uri) = file.uri.as_ref().filter(|_| !file.open) {
@@ -333,8 +344,10 @@ fn analyze_model(
             } else {
                 Outcome::Skipped
             }
-        };
-        results.push(result(file, outcome));
+        });
+        // A checagem pela linha de comando mostra cada arquivo uma vez, mesmo repetido aqui.
+        auxiliary.extend(model_failures.iter().cloned());
+        results.push(result(file, outcome, auxiliary));
     }
 }
 
@@ -350,6 +363,7 @@ fn failed_work(work: &Work, message: &str) -> Vec<FileResult> {
             path: path.clone(),
             uri: uri.clone(),
             outcome: Outcome::Failed(message.to_owned()),
+            auxiliary: Vec::new(),
         })
         .collect()
 }
@@ -371,10 +385,14 @@ fn analyze_work(
     match work {
         Work::Rules(rules) => {
             for rule in rules {
+                let (outcome, auxiliary) = crate::auxiliary::collecting(|| {
+                    outcome(isolated(|| analyze_rule_file(rule, encoding, symbols)))
+                });
                 results.push(FileResult {
                     path: rule.path.clone(),
                     uri: rule.uri.clone(),
-                    outcome: outcome(isolated(|| analyze_rule_file(rule, encoding, symbols))),
+                    outcome,
+                    auxiliary,
                 });
             }
         }
