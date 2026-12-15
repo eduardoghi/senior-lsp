@@ -16,6 +16,19 @@ fn versoes_do_plugin_iguais_a_do_cargo() {
     );
 }
 
+/// Os testes rodam em paralelo, e o processo criado por um herda os arquivos que outro tem abertos
+/// para escrita até o exec dele. Executar um script nessa hora falha com `Text file busy`
+/// (ETXTBSY). Gravar os scripts e criar os processos com esta trava evita a sobreposição.
+#[cfg(target_os = "linux")]
+static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(target_os = "linux")]
+fn files_lock() -> std::sync::MutexGuard<'static, ()> {
+    FILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// O script do plugin numa pasta sem clone em volta, com um `curl` falso na frente do `PATH` que
 /// serve os arquivos de `release` e anota cada chamada em `chamadas`.
 #[cfg(target_os = "linux")]
@@ -28,6 +41,7 @@ struct Launcher {
 impl Launcher {
     fn new(name: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
+        let _files = files_lock();
         let dir =
             std::env::temp_dir().join(format!("senior-lsp-launcher-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -80,6 +94,7 @@ cp "$file" "$out"
     /// e roda o de verdade.
     fn without_curl(&mut self) {
         use std::os::unix::fs::PermissionsExt;
+        let _files = files_lock();
         let bin = self.dir.join("bin");
         std::fs::remove_file(bin.join("curl")).unwrap();
         for tool in [
@@ -136,13 +151,19 @@ cp "$file" "$out"
                 std::env::var("PATH").unwrap()
             )
         };
-        std::process::Command::new(self.dir.join("plugin/claude-code/server/senior-lsp"))
-            .arg("--teste")
-            .env("PATH", path)
-            .env("LAUNCHER_DIR", &self.dir)
-            .env("CLAUDE_PLUGIN_DATA", self.dir.join("data"))
-            .output()
-            .unwrap()
+        let child = {
+            let _files = files_lock();
+            std::process::Command::new(self.dir.join("plugin/claude-code/server/senior-lsp"))
+                .arg("--teste")
+                .env("PATH", path)
+                .env("LAUNCHER_DIR", &self.dir)
+                .env("CLAUDE_PLUGIN_DATA", self.dir.join("data"))
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        child.wait_with_output().unwrap()
     }
 
     fn calls(&self) -> Vec<String> {
@@ -172,11 +193,14 @@ impl Drop for Launcher {
 
 #[cfg(target_os = "linux")]
 fn sha256(bytes: &[u8]) -> String {
-    let mut child = std::process::Command::new("sha256sum")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = {
+        let _files = files_lock();
+        std::process::Command::new("sha256sum")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
     std::io::Write::write_all(&mut child.stdin.take().unwrap(), bytes).unwrap();
     let out = child.wait_with_output().unwrap();
     String::from_utf8(out.stdout).unwrap()[..64].to_owned()
