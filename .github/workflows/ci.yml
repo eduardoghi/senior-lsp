@@ -64,7 +64,10 @@ jobs:
           fetch-depth: 0
       - run: rustup toolchain install stable --profile minimal
       - name: Diff do que mudou
+        # Sem o quotePath, o Git escreve entre aspas e com escapes o caminho com acento, como o das
+        # regras de teste em Formulários SGI, e o cargo-mutants não lê o diff.
         run: |
+          git config core.quotePath false
           if [ "$EVENT" = pull_request ]; then
             git diff "origin/$BASE.." > changes.diff
           elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
