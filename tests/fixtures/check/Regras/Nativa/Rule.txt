@@ -1,0 +1,5 @@
+Definir Cursor Cur;
+Cur.SQL "SELECT CodEmp, E070FIL.NomFil FROM E070EMP, E070FIL WHERE E070FIL.CodEmp = E070EMP.CodEmp";
+Cur.AbrirCursor();
+Cur.FecharCursor();
+Definir Numero nSobra;

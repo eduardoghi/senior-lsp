@@ -5,6 +5,7 @@
 //! mudança (sincronização incremental), e o arquivo é analisado de novo do começo.
 
 mod calls;
+pub mod check;
 mod config;
 mod diagnostics;
 mod directives;
@@ -473,6 +474,23 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
         .copied()
         .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("pânico sem mensagem")
+}
+
+/// Contexto em que a regra é analisada. A regra separada de um modelo é de relatório, e a de
+/// `Formulários SGI` é de tela, sem escolha. Fora disso vale o tipo que o editor escolheu para o
+/// arquivo (`chosen`), e o `Rule.txt` é regra comum. Os outros arquivos ficam com `default`, o
+/// `tipo_padrao`.
+pub(super) fn context_of(uri: &Uri, chosen: Option<Context>, default: Context) -> Context {
+    if is_report_rule(uri) {
+        return Context::Report;
+    }
+    if kind::fixed(uri.as_str()) {
+        return Context::Sgi;
+    }
+    if let Some(context) = chosen {
+        return context;
+    }
+    if is_rule(uri) { Context::Rule } else { default }
 }
 
 struct Server<'a> {
@@ -1227,20 +1245,7 @@ impl Server<'_> {
     /// Tipo de uma regra em texto. Na pasta de tela é sempre tela. Fora dela vale o que o editor
     /// escolheu, senão regra comum para `Rule.txt` e o tipo padrão para os outros arquivos.
     fn rule_context(&self, uri: &Uri) -> Context {
-        if is_report_rule(uri) {
-            return Context::Report;
-        }
-        if kind::fixed(uri.as_str()) {
-            return Context::Sgi;
-        }
-        if let Some(&context) = self.chosen.get(uri) {
-            return context;
-        }
-        if is_rule(uri) {
-            Context::Rule
-        } else {
-            self.default_kind
-        }
+        context_of(uri, self.chosen.get(uri).copied(), self.default_kind)
     }
 
     /// Ações que trocam o tipo de um arquivo solto, uma para cada tipo diferente do atual.

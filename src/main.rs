@@ -3,10 +3,36 @@
 
 use std::process::ExitCode;
 
+const USAGE: &str = "\
+uso: senior-lsp                     servidor de linguagem, pelo stdin e pelo stdout
+     senior-lsp check [opções] ...  confere regras e pastas (veja senior-lsp check --help)
+     senior-lsp tbs <arquivo.tbs>   tabelas e campos do dicionário de dados
+     senior-lsp --version           versão
+     senior-lsp --help              esta ajuda
+";
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.first().is_some_and(|a| a == "tbs") {
-        return tbs(&args[1..]);
+    match args.first().map(|a| a.to_str().unwrap_or("")) {
+        None | Some("--stdio") if args.len() <= 1 => {}
+        Some("tbs") => return tbs(&args[1..]),
+        Some("check") => return senior_lsp::server::check::run(&args[1..]),
+        Some("-V" | "--version") if args.len() == 1 => {
+            println!("senior-lsp {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Some("-h" | "--help") if args.len() == 1 => {
+            print!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        _ => {
+            let shown: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+            eprintln!(
+                "senior-lsp: argumento desconhecido: {}\n\n{USAGE}",
+                shown.join(" ")
+            );
+            return ExitCode::from(2);
+        }
     }
     eprintln!("senior-lsp {} iniciado", env!("CARGO_PKG_VERSION"));
     match senior_lsp::server::run_stdio() {

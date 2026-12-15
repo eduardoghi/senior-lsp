@@ -1,0 +1,2 @@
+Definir Funcao Dobro(Numero end N);
+funcao Dobro(Numero end N); { N = N * 2; }

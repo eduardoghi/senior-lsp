@@ -274,7 +274,7 @@ impl Server<'_> {
     fn load_symbols(&mut self) {
         let mut files = Vec::new();
         for folder in &self.folders {
-            collect(folder, &mut files);
+            collect(folder, &mut files, &mut Vec::new());
         }
         for path in files.iter().filter(|p| is_rule_path(p)) {
             self.reload_symbols(path);

@@ -1,0 +1,3 @@
+Definir Numero nX;
+nX = 1;
+Desconhecida(nX);

@@ -1,0 +1,4 @@
+# Arquivos com os bytes exatos. As regras fictícias ficam em cp1252 com CRLF, como a exportação
+# grava, e o esquema do SARIF é a cópia sem alteração do original do OASIS.
+tests/fixtures/check/** -text
+tests/fixtures/sarif/sarif-schema-2.1.0.json -text

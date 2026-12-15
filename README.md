@@ -90,14 +90,26 @@ tabelas. No VS Code, o caminho vai em `seniorLsp.tbsProducao`. No Claude Code, o
 na instalação. Os detalhes, como o `.tbs` da base de teste, estão em
 [docs/configuracao.md](docs/configuracao.md#dicionário-de-dados).
 
+## Linha de comando
+
+O `senior-lsp check` confere as regras de arquivos e pastas sem editor, com os mesmos diagnósticos,
+em texto, JSON ou SARIF, e sai com 1 quando acha erro. Serve para o CI e para o GitHub Code
+Scanning. Os detalhes estão em [docs/linha-de-comando.md](docs/linha-de-comando.md).
+
+```sh
+senior-lsp check --tbs sapiens.tbs
+```
+
 ## Documentação
 
 - [Recursos](docs/recursos.md)
 - [Regras da exportação](docs/regras.md)
 - [Diagnósticos](docs/diagnosticos.md)
 - [Configuração](docs/configuracao.md)
+- [Linha de comando](docs/linha-de-comando.md)
 - [Editores](docs/editores.md)
 
 ## Licença
 
-[MIT](LICENSE)
+[MIT](LICENSE), a não ser o esquema do SARIF usado nos testes, que é do OASIS e segue os
+termos do [NOTICE](tests/fixtures/sarif/NOTICE).

@@ -1,0 +1,7 @@
+{ "children": [
+  { "name": "Campo01", "rule": { "prop_name": "SOnPrint", "lines": "regras/Cabecalho.Campo01.SOnPrint.txt" } },
+  { "name": "Campo02", "rule": { "prop_name": "SOnPrint", "lines": [
+    "Definir Alfa aNome;",
+    "aNome = \"😀 ação\"; Dobro(aNome);"
+  ] } }
+] }

@@ -1,0 +1,19 @@
+{
+    "diagnostics": {
+        "SEN071": "error"
+    },
+    "overrides": [
+        {
+            "files": "Regras/Nativa/**",
+            "diagnostics": {
+                "SEN068": "off"
+            }
+        },
+        {
+            "files": "Modelos/**",
+            "diagnostics": {
+                "SEN052": "warning"
+            }
+        }
+    ]
+}

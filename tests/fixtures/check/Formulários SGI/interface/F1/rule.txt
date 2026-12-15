@@ -1,0 +1,2 @@
+definir funcao Atualiza(numero p);
+funcao Atualiza(numero p); { }

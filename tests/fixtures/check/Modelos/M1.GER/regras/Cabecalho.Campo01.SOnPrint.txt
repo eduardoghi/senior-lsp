@@ -1,0 +1,4 @@
+Definir Numero nValor;
+nValor = 1;
+Dobro(nValor);
+NaoExiste();

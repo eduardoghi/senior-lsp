@@ -19,11 +19,10 @@
 //! erro esperado num não cobre o outro, e a lista com linhas `dicionario` exige `SENIOR_TBS`. O
 //! arquivo fica junto do corpus, fora do repositório, e lista só erros confirmados no ERP, como o
 //! campo que saiu do dicionário e a regra ainda usa. O teste também falha quando o dicionário não
-//! carrega ou quando um arquivo fica fora da análise por erro interno, que sumiriam com os erros.
+//! carrega ou quando um arquivo fica fora da análise por erro interno, que sumiriam com os erros,
+//! e quando o `senior-lsp check` não dá exatamente os diagnósticos que o servidor publica.
 
 use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
 
 mod support;
 
@@ -207,12 +206,29 @@ fn diagnosticos_do_corpus() {
         );
     }
     for (modo, tbs) in &modos {
-        let (arquivos, achados) = analisar_pasta(Path::new(&raiz), tbs.as_deref());
+        let tbs = tbs.as_deref().map(Path::new);
+        let (arquivos, todos) = support::diagnosticos_pelo_lsp(Path::new(&raiz), tbs);
+        let achados: Vec<_> = todos.iter().filter(|d| d.nivel == "erro").collect();
         eprintln!(
             "{modo}: {arquivos} arquivos com diagnóstico, {} erros",
             achados.len()
         );
-        erros.extend(achados.into_iter().map(|(e, m)| (format!("{modo} {e}"), m)));
+        // O `senior-lsp check` dá os mesmos diagnósticos que o servidor publica, de todos os níveis.
+        let (codigo, pelo_check) = support::diagnosticos_pelo_check(Path::new(&raiz), tbs);
+        let so_lsp: Vec<_> = todos.iter().filter(|d| !pelo_check.contains(d)).collect();
+        let so_check: Vec<_> = pelo_check.iter().filter(|d| !todos.contains(d)).collect();
+        assert!(
+            so_lsp.is_empty() && so_check.is_empty(),
+            "{modo}: o check difere do servidor\nsó no servidor: {:?}\nsó no check: {:?}",
+            &so_lsp[..so_lsp.len().min(10)],
+            &so_check[..so_check.len().min(10)],
+        );
+        assert_eq!(codigo, i32::from(!achados.is_empty()), "{modo}");
+        erros.extend(
+            achados
+                .into_iter()
+                .map(|d| (format!("{modo} {}", d.chave()), d.mensagem.clone())),
+        );
     }
     let novos: Vec<_> = erros
         .iter()
@@ -240,124 +256,3 @@ fn diagnosticos_do_corpus() {
 
 const SEM_DICIONARIO: &str = "sem-dicionario";
 const DICIONARIO: &str = "dicionario";
-
-/// Inicia o servidor na pasta com `analisar_pasta` e junta os diagnósticos de erro publicados,
-/// como `caminho:linha:coluna código` e a mensagem, com o caminho relativo à pasta e linha e coluna
-/// a partir de 1. Devolve também quantos arquivos receberam diagnósticos. Falha se o dicionário
-/// pedido não carregar ou se algum arquivo ficar fora da análise.
-fn analisar_pasta(raiz: &Path, tbs: Option<&str>) -> (usize, Vec<(String, String)>) {
-    // O stderr vai para um arquivo, que não enche como um pipe que ninguém lê durante a análise.
-    let log = std::env::temp_dir().join(format!("senior-lsp-corpus-{}.log", std::process::id()));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_senior-lsp"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(fs::File::create(&log).unwrap())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let raiz = raiz.canonicalize().unwrap();
-    let uri = senior_lsp::form::uri_from_path(&raiz);
-    let mut opcoes = serde_json::json!({ "analisar_pasta": true });
-    if let Some(tbs) = tbs {
-        opcoes["tbs_producao"] = tbs.into();
-    }
-    enviar(
-        &mut stdin,
-        serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "capabilities": {}, "initializationOptions": opcoes,
-            "workspaceFolders": [{ "uri": uri, "name": "corpus" }] } }),
-    );
-    receber(&mut stdout);
-    enviar(
-        &mut stdin,
-        serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
-    );
-    // O servidor analisa a pasta antes de ler o shutdown, então a resposta vem depois de tudo.
-    enviar(
-        &mut stdin,
-        serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown" }),
-    );
-    let (mut arquivos, mut erros, mut fora) = (BTreeSet::new(), Vec::new(), Vec::new());
-    loop {
-        let mensagem = receber(&mut stdout);
-        if mensagem["id"] == 2 {
-            break;
-        }
-        let texto = mensagem["params"]["message"].as_str().unwrap_or("");
-        if mensagem["method"] == "window/logMessage" && texto.contains("ficou fora da análise") {
-            fora.push(texto.to_owned());
-        }
-        if mensagem["method"] != "textDocument/publishDiagnostics" {
-            continue;
-        }
-        let params = &mensagem["params"];
-        let caminho = senior_lsp::form::path_from_uri(params["uri"].as_str().unwrap()).unwrap();
-        let relativo = caminho
-            .strip_prefix(&raiz)
-            .unwrap_or(&caminho)
-            .display()
-            .to_string();
-        arquivos.insert(relativo.clone());
-        for d in params["diagnostics"].as_array().unwrap() {
-            if d["severity"] != 1 {
-                continue;
-            }
-            let inicio = &d["range"]["start"];
-            let chave = format!(
-                "{relativo}:{}:{} {}",
-                inicio["line"].as_u64().unwrap() + 1,
-                inicio["character"].as_u64().unwrap() + 1,
-                d["code"].as_str().unwrap_or("-"),
-            );
-            erros.push((chave, d["message"].as_str().unwrap_or("").to_owned()));
-        }
-    }
-    enviar(
-        &mut stdin,
-        serde_json::json!({ "jsonrpc": "2.0", "method": "exit" }),
-    );
-    assert!(child.wait().unwrap().success());
-    let stderr = fs::read_to_string(&log).unwrap_or_default();
-    fs::remove_file(&log).unwrap();
-    assert!(
-        fora.is_empty(),
-        "arquivos fora da análise:\n{}",
-        fora.join("\n")
-    );
-    if let Some(tbs) = tbs {
-        let carregado = format!("senior-lsp: dicionário {tbs} com ");
-        assert!(
-            stderr.lines().any(|l| l.starts_with(&carregado)),
-            "o dicionário {tbs} não carregou:\n{stderr}"
-        );
-    }
-    (arquivos.len(), erros)
-}
-
-fn enviar(stdin: &mut impl Write, mensagem: serde_json::Value) {
-    let corpo = mensagem.to_string();
-    write!(stdin, "Content-Length: {}\r\n\r\n{corpo}", corpo.len()).unwrap();
-    stdin.flush().unwrap();
-}
-
-fn receber(stdout: &mut impl BufRead) -> serde_json::Value {
-    let mut tamanho = 0;
-    loop {
-        let mut linha = String::new();
-        stdout.read_line(&mut linha).unwrap();
-        assert!(!linha.is_empty(), "o servidor fechou o stdout");
-        let linha = linha.trim_end();
-        if linha.is_empty() {
-            break;
-        }
-        if let Some((nome, valor)) = linha.split_once(':')
-            && nome.eq_ignore_ascii_case("Content-Length")
-        {
-            tamanho = valor.trim().parse().unwrap();
-        }
-    }
-    let mut corpo = vec![0; tamanho];
-    stdout.read_exact(&mut corpo).unwrap();
-    serde_json::from_slice(&corpo).unwrap()
-}

@@ -1,0 +1,6 @@
+Definir Alfa aTexto;
+aTexto = "ação é única"; Inexistente(aTexto);
+@ senior-lsp-disable-next-line SEN052 @
+Escondida(aTexto);
+Cancel(1);
+aTexto = "";

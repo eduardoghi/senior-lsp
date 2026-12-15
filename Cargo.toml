@@ -28,6 +28,7 @@ text-size = "1.1.1"
 [dev-dependencies]
 # Sem plotters e rayon, que só servem para gráficos e para paralelizar a análise.
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+jsonschema = { version = "0.66", default-features = false }
 
 [[bench]]
 name = "vazao"
