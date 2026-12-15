@@ -20,9 +20,9 @@ use std::sync::Arc;
 
 use sqlparser::ast::{
     AssignmentTarget, Delete, Expr, FromTable as DeleteFrom, FunctionArg, FunctionArgExpr,
-    FunctionArguments, Ident, Insert, ObjectName, OrderByKind, Query, Select, SelectItem, SetExpr,
-    Statement, TableAlias, TableFactor, TableObject, TableWithJoins, UnaryOperator, Update, Visit,
-    Visitor,
+    FunctionArguments, Ident, InTarget, Insert, ObjectName, OrderByKind, Query, Select, SelectItem,
+    SetExpr, Statement, TableAlias, TableFactor, TableObject, TableWithJoins, UnaryOperator,
+    Update, Visit, Visitor,
 };
 use sqlparser::dialect::OracleDialect;
 use sqlparser::parser::Parser;
@@ -1155,15 +1155,17 @@ impl<'a> Sql2<'a> {
                 self.expr(expr)?;
                 self.expr(pattern)?;
             }
-            Expr::InList { expr, list, .. } => {
+            Expr::In { expr, target, .. } => {
                 self.expr(expr)?;
-                for item in list {
-                    self.expr(item)?;
+                match target {
+                    InTarget::List(list) => {
+                        for item in list {
+                            self.expr(item)?;
+                        }
+                    }
+                    InTarget::Subquery(subquery) => self.query(subquery)?,
+                    InTarget::Unnest(_) | InTarget::Table { .. } => return None,
                 }
-            }
-            Expr::InSubquery { expr, subquery, .. } => {
-                self.expr(expr)?;
-                self.query(subquery)?;
             }
             Expr::Exists { subquery, .. } => self.query(subquery)?,
             Expr::Subquery(query) => self.query(query)?,
