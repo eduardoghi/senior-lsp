@@ -2,6 +2,7 @@
 //!
 //! Os tokens e a árvore guardam posições em bytes de UTF-8. O protocolo dos editores usa linha e
 //! coluna, e a coluna é contada em UTF-16 por padrão ou em bytes de UTF-8 quando o editor aceita.
+//! A checagem pela linha de comando conta a coluna em caracteres (UTF-32).
 
 use text_size::TextSize;
 
@@ -10,6 +11,8 @@ use text_size::TextSize;
 pub enum ColumnEncoding {
     Utf8,
     Utf16,
+    /// Um por caractere, como a coluna que uma pessoa conta.
+    Utf32,
 }
 
 /// Linha e coluna, as duas a partir de zero.
@@ -55,10 +58,11 @@ impl LineIndex {
         let prefix = &text[start..usize::from(offset)];
         let col = match encoding {
             ColumnEncoding::Utf8 => prefix.len(),
-            // Texto ASCII tem a mesma contagem nas duas codificações, e quase toda linha de
+            // Texto ASCII tem a mesma contagem em UTF-8 e UTF-16, e quase toda linha de
             // regra é ASCII.
             ColumnEncoding::Utf16 if prefix.is_ascii() => prefix.len(),
             ColumnEncoding::Utf16 => prefix.encode_utf16().count(),
+            ColumnEncoding::Utf32 => prefix.chars().count(),
         };
         LineCol {
             line: line as u32,
@@ -84,6 +88,7 @@ impl LineIndex {
             let width = match encoding {
                 ColumnEncoding::Utf8 => ch.len_utf8(),
                 ColumnEncoding::Utf16 => ch.len_utf16(),
+                ColumnEncoding::Utf32 => 1,
             };
             if col < width {
                 break;
@@ -123,6 +128,7 @@ pub fn width(text: &str, encoding: ColumnEncoding) -> u32 {
         ColumnEncoding::Utf8 => text.len(),
         ColumnEncoding::Utf16 if text.is_ascii() => text.len(),
         ColumnEncoding::Utf16 => text.encode_utf16().count(),
+        ColumnEncoding::Utf32 => text.chars().count(),
     };
     n as u32
 }
@@ -184,13 +190,13 @@ impl<'a> LineCursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ColumnEncoding::{Utf8, Utf16};
+    use ColumnEncoding::{Utf8, Utf16, Utf32};
 
     #[test]
     fn o_cursor_da_o_mesmo_que_a_busca() {
         for text in ["", "abc", "a\nb\r\nc\rd\n", "ação 😀 x\r\nçé\n\n😀😀 fim"] {
             let index = LineIndex::new(text);
-            for encoding in [Utf8, Utf16] {
+            for encoding in [Utf8, Utf16, Utf32] {
                 let mut cursor = LineCursor::new(text, &index, encoding);
                 for (offset, _) in text.char_indices().chain([(text.len(), ' ')]) {
                     let offset = TextSize::new(offset as u32);
@@ -269,6 +275,11 @@ mod tests {
         // O emoji ocupa 4 bytes e 2 unidades de UTF-16. O offset 17 é o `#`.
         assert_eq!(lc(text, 17, Utf8), (1, 7));
         assert_eq!(lc(text, 17, Utf16), (1, 5));
+        // Em caracteres, `é` e o emoji contam um cada.
+        assert_eq!(lc(text, 7, Utf32), (0, 6));
+        assert_eq!(lc(text, 17, Utf32), (1, 4));
+        assert_eq!(width("ação😀", Utf32), 5);
+        assert_eq!(width("ação😀", Utf16), 6);
     }
 
     #[test]
@@ -280,6 +291,8 @@ mod tests {
         assert_eq!(off(0, 7, Utf8), 7);
         assert_eq!(off(1, 5, Utf16), 18);
         assert_eq!(off(1, 7, Utf8), 18);
+        assert_eq!(off(1, 4, Utf32), 18);
+        assert_eq!(off(0, 6, Utf32), 7);
         // Coluna no meio do emoji fica antes dele, coluna além da linha fica no fim dela.
         assert_eq!(off(1, 2, Utf16), 12);
         assert_eq!(off(0, 99, Utf16), 9);

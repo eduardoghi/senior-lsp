@@ -111,6 +111,7 @@ fn serve(connection: &Connection, out: Output) -> Result<()> {
             position_encoding: Some(match encoding {
                 ColumnEncoding::Utf8 => PositionEncodingKind::UTF8,
                 ColumnEncoding::Utf16 => PositionEncodingKind::UTF16,
+                ColumnEncoding::Utf32 => PositionEncodingKind::UTF32,
             }),
             text_document_sync: Some(TextDocumentSyncCapability::Kind(
                 TextDocumentSyncKind::INCREMENTAL,
