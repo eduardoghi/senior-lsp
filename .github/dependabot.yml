@@ -17,6 +17,12 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    # Os tipos acompanham o VS Code mínimo do engines.vscode e o Node que ele roda, e mudam junto
+    # com eles, à mão.
+    ignore:
+      - dependency-name: "@types/vscode"
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
