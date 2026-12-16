@@ -34,6 +34,8 @@ O servidor oferece:
   (texto atribuído, parâmetro da função do ERP que recebe o nome ou a letra inicial, como `aTexto`)
   e, com mais de um nome assim no arquivo, a que cria o `definir` de todos de uma vez
 - diagnósticos da pasta inteira, opcionais, sem abrir cada regra
+- a [linha de comando](linha-de-comando.md) `senior-lsp check`, com os mesmos diagnósticos do
+  editor em texto, JSON ou SARIF, para conferir as regras no CI
 - correções rápidas que apagam a definição sem uso (SEN068), põem a comparação entre parênteses
   (SEN041), trocam o apóstrofo por maiúscula (SEN064), acrescentam o `SQL_UsarAbrangencia(obj, 0)`
   que falta (SEN066), tiram do SELECT do cursor a coluna que a regra não lê ou trocam o `*` pelos

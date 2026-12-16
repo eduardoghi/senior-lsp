@@ -711,3 +711,19 @@ fn arquivo_do_contexto_aparece_uma_vez() {
         ]
     );
 }
+
+/// O exemplo do GitHub Actions baixa o binário de um release fixo. A versão anda junto com a do
+/// Cargo.toml para o exemplo não ficar num release sem o que a documentação descreve.
+#[test]
+fn exemplo_do_github_actions_na_versao_do_cargo() {
+    let doc = include_str!("../docs/linha-de-comando.md");
+    let version = env!("CARGO_PKG_VERSION");
+    assert!(
+        // lines() tira também o \r do checkout com CRLF no Windows.
+        doc.lines()
+            .any(|l| l.ends_with(&format!("/releases/download/v{version}"))),
+        "o exemplo do GitHub Actions não está na versão {version}"
+    );
+    assert!(!doc.contains("/releases/latest/"));
+    assert!(doc.contains("sha256sum -c"));
+}

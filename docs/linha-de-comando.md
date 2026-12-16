@@ -137,9 +137,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # A versão fixa evita que um release novo mude a checagem sem aviso.
       - name: Baixa o senior-lsp
+        env:
+          URL: https://github.com/eduardoghi/senior-lsp/releases/download/v0.9.0
+          BINARIO: senior-lsp-x86_64-unknown-linux-gnu
         run: |
-          curl -fsSLo senior-lsp https://github.com/eduardoghi/senior-lsp/releases/latest/download/senior-lsp-x86_64-unknown-linux-gnu
+          curl -fsSLO "$URL/$BINARIO"
+          curl -fsSLO "$URL/$BINARIO.sha256"
+          sha256sum -c "$BINARIO.sha256"
+          mv "$BINARIO" senior-lsp
           chmod +x senior-lsp
       - name: Confere as regras
         run: ./senior-lsp check --formato sarif > senior-lsp.sarif
